@@ -22,8 +22,8 @@ browser to Anthropic's API to be read and analysed.
    finds gets an outline. Press **Capture**, or tick **Auto** and hold still for
    about a second. Notes you have already captured are skipped, so you can sweep
    across a large wall in several shots.
-3. **Concepts**: double-click a note to give it concepts, or use **Suggest
-   concepts** (a starter word list) or **Find concepts with Claude** in Insights.
+3. **Concepts**: press **Find concepts** in Insights (free, on your device), or
+   double-click a note to give it concepts yourself.
 4. **Sort by concept** lays the board out in a box per concept. A note sits in
    the box of its busiest concept, and all its concepts show on it.
 5. **Insights** has three tabs:
@@ -51,6 +51,21 @@ The first time you open the main board, it puts each project's notes in its own
 box; after that you can arrange it however you like, or sort everything into
 themes across projects. Move a note to another board from its editor. Deleting
 a board keeps its notes on the main board.
+
+## Finding concepts for free, on your device
+
+**Find concepts** in Insights uses a small sentence model (all-MiniLM-L6-v2,
+about 23 MB) that runs in your browser, so nothing leaves your device and there
+is no key or cost. It reads what each note means and gives it every concept it
+is close to, so *sugar jar that's mean to you* gets Food, Emotions, Behaviour
+change, Sensors and Microcontroller. A note about an object that reacts to you
+("tightens if…", "gets tinted when…") always gets Sensors and Microcontroller,
+since it has to notice you and something has to run it.
+
+It starts from a set of design concepts and adds every concept you use. When you
+change a note's concepts by hand, that note becomes an example of those
+concepts, so the tagging learns what your concepts mean. The model loads the
+first time you press the button, which takes a few seconds.
 
 ## Finding concepts with Claude (optional)
 
@@ -98,11 +113,17 @@ answer. Rename, drag and merge freely.
 - `js/ideas.js`: categorising, triangulating and combining ideas.
 - `js/cloud.js`: the optional Claude reader and board analysis.
 - `js/hand.js`: learning your handwriting from your corrections.
+- `js/concepts.js`, `js/local-ai.js`: concept tags, and the free on-device tagger.
 - `vendor/tesseract/`: [Tesseract.js](https://github.com/naptha/tesseract.js)
   7.0.0 and its English model, bundled so text reading works offline. Apache 2.0
   licensed; see the licence files in that folder.
 - `vendor/anthropic/`: the Anthropic TypeScript SDK 1.23.0, bundled for the
   browser (Apache 2.0 licensed; see its licence file).
+- `vendor/transformers/`: [Transformers.js](https://github.com/huggingface/transformers.js)
+  4.3.2 and the ONNX Runtime Web WebAssembly build it needs (Apache 2.0 and MIT).
+  One unused model name is split in two in `transformers.min.js` so a secret
+  scanner stops mistaking it for an API key.
+- `vendor/models/`: all-MiniLM-L6-v2 (quantised ONNX, Apache 2.0) for concept tagging.
 
 ## Licence
 

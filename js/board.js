@@ -6,7 +6,8 @@ import * as Scan from './scan.js?v=8';
 import * as Ideas from './ideas.js?v=2';
 import * as Cloud from './cloud.js?v=4';
 import * as Hand from './hand.js?v=2';
-import * as Concepts from './concepts.js?v=2';
+import * as Concepts from './concepts.js?v=3';
+import * as LocalAI from './local-ai.js?v=4';
 
 const $ = (id) => document.getElementById(id);
 const NOTE = 180, GAP = 24;
@@ -615,11 +616,18 @@ function allConcepts() {
   for (const n of [...S.notes, ...DB.notes]) for (const t of n.tags || []) if (!seen.has(t.toLowerCase())) seen.set(t.toLowerCase(), t);
   return [...seen.values()].sort((a, b) => a.localeCompare(b));
 }
+let edMeant = { text: null, tags: [] };
 function paintTags() {
   const box = $('ed-tags');
   box.replaceChildren();
   const names = [...new Set([...allConcepts(), ...editing.tags])];
-  const sug = Concepts.suggest($('ed-text').value).filter((t) => !names.some((x) => Concepts.same(x, t)));
+  const text = $('ed-text').value;
+  const meant = edMeant.text === text ? edMeant.tags : [];
+  if (LocalAI.ready() && text.trim() && edMeant.text !== text) {
+    edMeant = { text, tags: [] };
+    LocalAI.tag([text], allConcepts()).then(([r]) => { if (editing && edMeant.text === text) { edMeant.tags = r.tags; paintTags(); } }).catch(() => {});
+  }
+  const sug = [...new Set([...meant, ...Concepts.suggest(text)])].filter((t) => !names.some((x) => Concepts.same(x, t)));
   for (const t of [...names, ...sug]) {
     const b = document.createElement('button');
     const on = editing.tags.some((x) => Concepts.same(x, t));
@@ -647,6 +655,8 @@ $('ed-tag-new').addEventListener('keydown', (e) => {
 function closeEditor() { $('editor').hidden = true; editing = null; }
 $('ed-cancel').addEventListener('click', closeEditor);
 $('editor').addEventListener('pointerdown', (e) => { if (e.target === $('editor')) closeEditor(); });
+let edTimer = 0;
+$('ed-text').addEventListener('input', () => { clearTimeout(edTimer); edTimer = setTimeout(() => editing && paintTags(), 500); });
 $('ed-text').addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) $('ed-save').click(); if (e.key === 'Escape') closeEditor(); });
 $('ed-save').addEventListener('click', () => {
   const text = $('ed-text').value.trim();
@@ -656,12 +666,16 @@ $('ed-save').addEventListener('click', () => {
     if (n) {
       // a scanned note whose reading was fixed by hand: learn from it
       if (n.img && text && text !== (n.readText ?? n.text)) Hand.learn(n.img, text, n.fp).then(showReaderLine);
+      // concepts chosen by hand teach the free tagger what each concept means to you
+      const was = (n.tags || []).map((t) => t.toLowerCase()).sort().join('|');
+      if (editing.tags.length && (n.auto || was !== editing.tags.map((t) => t.toLowerCase()).sort().join('|'))) { LocalAI.teach(text, editing.tags); n.auto = false; }
       n.text = text; n.color = editing.color; n.lowConf = false; n.tags = editing.tags;
       moveToBoard(n, $('ed-board').value);
     }
   } else if (text) {
     const at = editing.at || freeSpots(1)[0];
     const n = { id: uid(), x: at.x, y: at.y, text, color: editing.color, session: 'typed', tilt: tilt(), tags: editing.tags };
+    if (editing.tags.length) LocalAI.teach(text, editing.tags);
     S.notes.push(n);
     if (DB.boards.length) moveToBoard(n, $('ed-board').value, true);
   }
@@ -854,17 +868,13 @@ function refreshInsights() {
   const quotes = (ids) => ids.slice(0, 3).map(textOf).filter(Boolean).map((t) => '“' + t + '”').join('  ');
   const pairs = (ids) => ids.slice(1).map((b) => [ids[0], b]);
   const suggestBtn = () => {
-    const untagged = plain.filter((n) => !n.tags?.length && Concepts.suggest(n.text).length);
-    if (!untagged.length) return;
+    if (!Cloud.enabled()) return; // the free button is already in the bar above
+    const n = plain.filter((x) => x.text && (!x.tags?.length || x.auto)).length;
+    if (!n || localBusy) return;
     const b = document.createElement('button');
-    b.textContent = `Suggest concepts for ${untagged.length} untagged note${untagged.length > 1 ? 's' : ''}`;
+    b.textContent = `Tag ${n} untagged note${n > 1 ? 's' : ''} on this device (free)`;
     b.style.marginBottom = '12px';
-    b.addEventListener('click', () => {
-      snapshot();
-      for (const n of untagged) n.tags = Concepts.suggest(n.text);
-      render(); save(); refreshInsights();
-      toast('Tagged from a starter word list. Double-click a note to change its concepts.');
-    });
+    b.addEventListener('click', () => localFind(readable));
     body.appendChild(b);
   };
   if (tab === 'cats') {
@@ -923,17 +933,65 @@ function refreshInsights() {
 // ---- Claude analysis
 const sigOf = (ns) => ns.map((n) => n.id + ':' + n.text).sort().join('|'); // tags don't count: Claude sets them
 let analysing = false, analyseErr = '';
+// free on-device tagging: fills notes with no concepts, and refreshes ones it tagged
+// before (marked auto) unless you have since changed them by hand
+let localBusy = false, localProgress = 0, localErr = '';
+async function localFind(readable) {
+  const todo = readable.filter((n) => !n.tags?.length || n.auto);
+  if (!todo.length || localBusy) return;
+  localBusy = true; localErr = ''; localProgress = LocalAI.ready() ? 1 : 0;
+  refreshInsights();
+  try {
+    await LocalAI.load((f) => { localProgress = Math.min(0.99, f); refreshInsights(); });
+    localProgress = 1; refreshInsights();
+    const res = await LocalAI.tag(todo.map((n) => n.text), allConcepts());
+    snapshot();
+    let got = 0;
+    todo.forEach((n, i) => {
+      // the word list catches a few things meaning alone misses (arduino, tears)
+      const tags = [...res[i].tags];
+      for (const w of Concepts.suggest(n.text)) {
+        const name = allConcepts().find((x) => Concepts.same(x, w)) || w;
+        if (!tags.some((x) => Concepts.same(x, name))) tags.push(name);
+      }
+      const own = allConcepts();
+      n.tags = tags.map((t) => own.find((x) => Concepts.same(x, t)) || t);
+      n.auto = true;
+      if (n.tags.length) got++;
+    });
+    toast(`Found concepts for ${got} note${got === 1 ? '' : 's'}. Double-click a note to change them.`);
+  } catch (e) {
+    console.error(e);
+    localErr = 'The concept model could not load in this browser. Tagging from the starter word list instead.';
+    for (const n of todo) { const t = Concepts.suggest(n.text); if (t.length) { n.tags = t; n.auto = true; } }
+  }
+  localBusy = false;
+  render(); save(); refreshInsights();
+}
 function analysisBar(body, readable) {
   const bar = document.createElement('div');
   bar.className = 'ai-bar';
   const saved = DB.analysis?.[DB.current];
   const stale = saved && saved.sig !== sigOf(readable);
   if (!Cloud.enabled()) {
-    bar.append('Tag notes yourself, or ');
+    const todo = readable.filter((n) => !n.tags?.length || n.auto);
+    const bare = readable.filter((n) => !n.tags?.length).length;
     const b = document.createElement('button');
-    b.className = 'link'; b.textContent = 'add a Claude key to have every note tagged with concepts for you';
-    b.addEventListener('click', openReader);
-    bar.append(b);
+    b.className = 'primary';
+    b.disabled = localBusy || !todo.length;
+    b.textContent = localBusy ? (localProgress < 1 ? `Loading the concept model… ${Math.round(localProgress * 100)}%` : 'Finding concepts…')
+      : bare ? `Find concepts for ${bare} note${bare > 1 ? 's' : ''}` : todo.length ? 'Find concepts again' : 'Every note has concepts';
+    b.addEventListener('click', () => localFind(readable));
+    bar.appendChild(b);
+    const t = document.createElement('div');
+    t.className = localErr ? 'err' : 'when';
+    const taught = LocalAI.taughtCount();
+    t.textContent = localErr || `Free, and runs on this device: notes never leave it. It reads what each note means, so one note can get several concepts. Change any tag by double-clicking a note${taught ? `; it has learned from ${taught} of your own tags so far` : ', and it learns from what you pick'}.`;
+    bar.appendChild(t);
+    const c = document.createElement('button');
+    c.className = 'link'; c.textContent = 'Have a Claude key? Use it for deeper analysis';
+    c.addEventListener('click', openReader);
+    bar.appendChild(c);
     body.appendChild(bar);
     return null;
   }
