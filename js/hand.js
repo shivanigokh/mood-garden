@@ -36,14 +36,14 @@ function shrink(dataUrl, size = 256) {
 const tokens = (t) => (t.toLowerCase().match(/[a-z0-9']+/g) || []);
 
 // a note's scan and the text it really says
-export async function learn(img, text) {
+export async function learn(img, text, fp = null) {
   text = (text || '').trim();
   if (!img || !text) return;
   const small = await shrink(img);
   if (!small) return;
   const h = load();
   h.examples = h.examples.filter((e) => e.text !== text);
-  h.examples.push({ img: small, text, at: Date.now() });
+  h.examples.push({ img: small, text, fp, at: Date.now() });
   while (h.examples.length > MAX) h.examples.shift();
   for (const w of tokens(text)) if (w.length >= 3) h.words[w] = (h.words[w] || 0) + 1;
   if (!store(h)) { h.examples.splice(0, 4); store(h); }
@@ -59,6 +59,44 @@ function lev(a, b) {
     prev = cur;
   }
   return prev[n];
+}
+
+// letters only, for comparing a reading with a known text
+const squash = (t) => (t || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+function levFull(a, b) {
+  let prev = Array.from({ length: b.length + 1 }, (_, j) => j);
+  for (let i = 1; i <= a.length; i++) {
+    const cur = [i];
+    for (let j = 1; j <= b.length; j++) cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+    prev = cur;
+  }
+  return prev[b.length];
+}
+
+// The same note scanned again, or another note saying the same thing: if a reading
+// (or the note's ink fingerprint) is close to a note you corrected, use your text.
+export function recall(text, fp) {
+  const ex = load().examples;
+  if (!ex.length) return null;
+  let best = null, bestScore = 0;
+  const a = squash(text);
+  for (const e of ex) {
+    let score = 0;
+    if (a.length >= 3) {
+      const b = squash(e.text);
+      const d = levFull(a, b) / Math.max(a.length, b.length);
+      // a reading that also matches the start of a longer text counts
+      const prefix = b.startsWith(a.slice(0, Math.max(4, Math.floor(a.length * 0.6)))) ? 0.15 : 0;
+      score = Math.max(score, 1 - d + prefix);
+    }
+    if (fp && e.fp && fp.length === e.fp.length) {
+      let same = 0, ink = 0;
+      for (let i = 0; i < fp.length; i++) { if (fp[i] === '1' || e.fp[i] === '1') { ink++; if (fp[i] === e.fp[i]) same++; } }
+      if (ink >= 8) score = Math.max(score, same / ink);
+    }
+    if (score > bestScore) { bestScore = score; best = e; }
+  }
+  return bestScore >= 0.68 ? best.text : null;
 }
 
 // nudge each read word to a word this person has written before, if it is a near miss

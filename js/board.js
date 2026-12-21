@@ -5,7 +5,7 @@
 import * as Scan from './scan.js?v=8';
 import * as Ideas from './ideas.js?v=2';
 import * as Cloud from './cloud.js?v=2';
-import * as Hand from './hand.js?v=1';
+import * as Hand from './hand.js?v=2';
 
 const $ = (id) => document.getElementById(id);
 const NOTE = 180, GAP = 24;
@@ -405,7 +405,7 @@ $('ed-save').addEventListener('click', () => {
     const n = S.notes.find((x) => x.id === editing.id);
     if (n) {
       // a scanned note whose reading was fixed by hand: learn from it
-      if (n.img && text && text !== (n.readText ?? n.text)) Hand.learn(n.img, text).then(showReaderLine);
+      if (n.img && text && text !== (n.readText ?? n.text)) Hand.learn(n.img, text, n.fp).then(showReaderLine);
       n.text = text; n.color = editing.color; n.lowConf = false;
     }
   } else if (text) {
@@ -802,7 +802,7 @@ function capture() {
     pending++;
     const job = async () => {
       try {
-        const r = await readOne(c);
+        const r = await readOne(c, fp);
         const n = S.notes.find((x) => x.id === note.id);
         if (n && !n.text) { n.text = r.text; n.readText = r.text; n.lowConf = !!r.text && r.confidence < 55; }
         cap.textContent = r.text || (r.blank ? 'blank' : 'couldn’t read');
@@ -822,7 +822,7 @@ function capture() {
 }
 // read one note: with Claude when a key is set, falling back to the built-in reader
 let cloudWarned = false;
-async function readOne(c) {
+async function readOne(c, fp) {
   if (Cloud.enabled()) {
     try { return await Cloud.readNote(c, Hand.examples()); } catch (e) {
       console.warn(e);
@@ -830,6 +830,9 @@ async function readOne(c) {
     }
   }
   const r = await Scan.read(c);
+  // a note you've corrected before (or a rescan of it): trust your words
+  const known = Hand.recall(r.text, fp);
+  if (known) return { text: known, confidence: 100, recalled: true };
   // very unsure readings are usually a drawing or scribble: better blank than gibberish
   if (r.text && r.confidence < 48) return { text: '', confidence: r.confidence };
   return { ...r, text: Hand.snap(r.text) };
