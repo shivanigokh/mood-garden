@@ -429,8 +429,12 @@ export function clean(canvas) {
     // ink is never brighter than the paper in any channel; skin over blue, green or
     // yellow paper is (its red), and its warm hue gives it away on cool paper
     const skin = !paperWarm && (hh < 45 || hh > 340) && s > 0.15 && s < 0.75 && v > 0.25;
+    // pen ink is always clearly darker than the paper; skin is about as bright, and on
+    // cool paper its red channel is brighter. Never call a dark pixel skin.
+    const avg = (rr + rg + rb) / 3;
+    if (avg < 0.66) continue;
     if (mx > 1.15 && mn[i] < 0.97) other[i] = 1;
-    else if (skin) other[i] = 1;
+    else if (skin && rr > 0.92) other[i] = 1;
   }
   // ink threshold from this note's own histogram (Otsu), within sensible bounds
   const hist = new Float64Array(100);
@@ -480,7 +484,7 @@ function clearEdgeSolids(dark, other, W, H) {
   for (let y = 0; y < H; y++) { let row = 0; for (let x = 0; x < W; x++) { row += dark[y * W + x]; ii[(y + 1) * (W + 1) + x + 1] = ii[y * (W + 1) + x + 1] + row; } }
   const full = (2 * R + 1) * (2 * R + 1);
   const thick = (x, y) => x >= R && y >= R && x < W - R && y < H - R &&
-    ii[(y + R + 1) * (W + 1) + x + R + 1] - ii[(y - R) * (W + 1) + x + R + 1] - ii[(y + R + 1) * (W + 1) + x - R] + ii[(y - R) * (W + 1) + x - R] === full;
+    ii[(y + R + 1) * (W + 1) + x + R + 1] - ii[(y - R) * (W + 1) + x + R + 1] - ii[(y + R + 1) * (W + 1) + x - R] + ii[(y - R) * (W + 1) + x - R] >= full * 0.93; // nearly all dark: noise leaves a few holes
   for (let s0 = 0; s0 < n; s0++) {
     if (!dark[s0] || lab[s0]) continue;
     let sp = 0, core = 0, touches = false;
