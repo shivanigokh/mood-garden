@@ -215,16 +215,25 @@ function bounds(list = S.notes) {
   for (const f of S.frames) { x0 = Math.min(x0, f.x); y0 = Math.min(y0, f.y - 20); x1 = Math.max(x1, f.x + f.w); y1 = Math.max(y1, f.y + f.h); }
   return { x0, y0, x1, y1 };
 }
-function fit() {
-  const b = bounds();
+function fit(box = null, animate = false) {
+  const b = box || bounds();
   const r = board.getBoundingClientRect();
   const panelW = $('insights').hidden ? 0 : $('insights').offsetWidth;
   if (!b) { S.view = { x: 40, y: 40, z: 1 }; applyView(); return; }
   const W = r.width - panelW - 60, H = r.height - 60;
   const z = Math.min(1.2, Math.max(0.2, Math.min(W / (b.x1 - b.x0), H / (b.y1 - b.y0))));
   S.view = { z, x: 30 + (W - (b.x1 - b.x0) * z) / 2 - b.x0 * z, y: 30 + (H - (b.y1 - b.y0) * z) / 2 - b.y0 * z };
+  if (animate) { world.style.transition = 'transform 0.45s ease'; setTimeout(() => (world.style.transition = ''), 470); }
   applyView();
   save();
+}
+// zoom in on one category so all its notes fill the screen
+function zoomToFrame(f) {
+  const ns = membersOf(f);
+  const b = { x0: f.x, y0: f.y - 20, x1: f.x + f.w, y1: f.y + f.h };
+  for (const n of ns) { b.x0 = Math.min(b.x0, n.x); b.y0 = Math.min(b.y0, n.y); b.x1 = Math.max(b.x1, n.x + NOTE); b.y1 = Math.max(b.y1, n.y + NOTE); }
+  b.x0 -= 30; b.x1 += 30; b.y0 -= 30; b.y1 += 30;
+  fit(b, true);
 }
 
 // ---------------------------------------------------------------------------------------
@@ -312,7 +321,7 @@ function frameEl(f) {
   const t = document.createElement('div');
   t.className = 'title';
   t.textContent = f.name;
-  t.title = 'Drag to move this category. Double-click to rename.';
+  t.title = 'Click to zoom in on this category. Drag to move it. Double-click to rename.';
   const c = document.createElement('span');
   c.className = 'count';
   c.textContent = String(membersOf(f).length);
@@ -327,6 +336,7 @@ function frameEl(f) {
   // rename
   t.addEventListener('dblclick', (e) => {
     e.stopPropagation();
+    clearTimeout(t._z);
     t.contentEditable = 'true';
     t.textContent = f.name;
     t.focus();
@@ -362,6 +372,7 @@ function frameEl(f) {
       el.style.transition = '';
       for (const ne of notesEl.children) ne.style.transition = '';
       if (moved) { save(); drawLinks(); }
+      else if (e.detail < 2) { clearTimeout(t._z); t._z = setTimeout(() => t.contentEditable !== 'true' && zoomToFrame(f), 250); }
     };
     window.addEventListener('pointermove', mv);
     window.addEventListener('pointerup', up);
@@ -890,12 +901,14 @@ function sortIntoCategories(groups = null, quiet = false, silent = false) {
     for (const c of ideaCards) if (c.sources?.some((s) => ids.includes(s)) && !frames.some((f) => f._ids.includes(c.id))) ids.unshift(c.id);
     // concept hubs (an evidence board): a pinned label with its notes under it, and
     // more room between hubs so threads can hang
-    const hub = !!g.hub, head = hub ? 70 : GAP + 16, gx = hub ? GAP * 2.2 : GAP;
-    const cols = Math.max(1, Math.min(hub ? 3 : 5, Math.ceil(Math.sqrt(ids.length * 1.4))));
+    // a concept's notes sit close together, a wide block rather than a tall column,
+    // so the whole concept fits on screen at once
+    const hub = !!g.hub, head = hub ? 56 : GAP + 16, gx = hub ? 16 : GAP;
+    const cols = Math.max(1, Math.min(hub ? 6 : 5, Math.ceil(Math.sqrt(ids.length * (hub ? 1.8 : 1.4)))));
     const rows = Math.ceil(ids.length / cols);
     const w = ids.length ? cols * (NOTE + gx) - gx + (hub ? 0 : 2 * GAP) : (hub ? 200 : 190);
     const h = ids.length ? head + rows * (NOTE + gx) - gx + (hub ? 0 : GAP) : 64; // empty ones are small thread targets
-    if (x > 0 && x + w > maxW) { x = 0; y += rowH + (hub ? 150 : 70); rowH = 0; }
+    if (x > 0 && x + w > maxW) { x = 0; y += rowH + (hub ? 110 : 70); rowH = 0; }
     const f = { id: uid(), name: g.name, x, y, w, h, _ids: ids, loose: !!g.loose, ...(hub ? { hub: true } : {}), ...(g.board ? { board: g.board } : {}) };
     ids.forEach((id, i) => {
       const n = S.notes.find((q) => q.id === id);
@@ -904,7 +917,7 @@ function sortIntoCategories(groups = null, quiet = false, silent = false) {
       n.y = y + head + Math.floor(i / cols) * (NOTE + gx);
     });
     frames.push(f);
-    x += w + (hub ? 140 : 50);
+    x += w + (hub ? 110 : 50);
     rowH = Math.max(rowH, h);
   }
   // Evidence board: concepts no note lives under go in a band across the top, each
@@ -920,10 +933,10 @@ function sortIntoCategories(groups = null, quiet = false, silent = false) {
     // reflow the rest without gaps left by the moved-out empty ones
     let cx = 0, cy = top, rh = 0;
     for (const f of rest) {
-      if (cx > 0 && cx + f.w > maxW) { cx = 0; cy += rh + 150; rh = 0; }
+      if (cx > 0 && cx + f.w > maxW) { cx = 0; cy += rh + 110; rh = 0; }
       const dx = cx - f.x, dy = cy - f.y;
       for (const id of f._ids) { const n = S.notes.find((q) => q.id === id); if (n) { n.x += dx; n.y += dy; } }
-      f.x = cx; f.y = cy; cx += f.w + 140; rh = Math.max(rh, f.h);
+      f.x = cx; f.y = cy; cx += f.w + 110; rh = Math.max(rh, f.h);
     }
     const want = empty.map((f) => {
       const ns = S.notes.filter((n) => (n.tags || []).some((t) => t.toLowerCase() === f.name.toLowerCase()));
@@ -1554,7 +1567,7 @@ function flash() {
 // menu, export, demo
 $('btn-add').addEventListener('click', () => openEditor(null));
 $('btn-undo').addEventListener('click', undo);
-$('btn-fit').addEventListener('click', fit);
+$('btn-fit').addEventListener('click', () => fit(null, true));
 $('btn-more').addEventListener('click', (e) => { e.stopPropagation(); $('board-menu').hidden = true; $('more-menu').hidden = !$('more-menu').hidden; });
 document.addEventListener('click', (e) => { if (!e.target.closest('#more-menu, #btn-more')) $('more-menu').hidden = true; });
 let clearArm = 0;
