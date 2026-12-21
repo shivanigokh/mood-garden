@@ -33,6 +33,14 @@ function shrink(dataUrl, size = 256) {
   });
 }
 
+// words you write, from any note you type or fix, so readings lean towards them
+export function addWords(text) {
+  const h = load();
+  let n = 0;
+  for (const w of tokens(text || '')) if (w.length >= 3 && /[a-z]/.test(w)) { h.words[w] = (h.words[w] || 0) + 1; n++; }
+  if (n) store(h);
+}
+
 const tokens = (t) => (t.toLowerCase().match(/[a-z0-9']+/g) || []);
 
 // a note's scan and the text it really says

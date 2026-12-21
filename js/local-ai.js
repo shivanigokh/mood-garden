@@ -42,10 +42,11 @@ const cache = new Map(); // text -> vector
 
 export const ready = () => !!extractor;
 
-export function load(onProgress) {
-  if (extractor) return Promise.resolve();
-  if (loading) return loading;
-  loading = (async () => {
+// Transformers.js, set up to load everything from this site (shared with the
+// handwriting reader)
+let lib = null;
+export function transformers() {
+  return lib || (lib = (async () => {
     const T = await import(BASE + 'transformers/transformers.min.js?v=2');
     T.env.allowRemoteModels = false;
     T.env.allowLocalModels = true;
@@ -55,6 +56,15 @@ export function load(onProgress) {
     wasm.wasmPaths = BASE + 'transformers/';
     wasm.numThreads = 1; // threads need special server headers; one is plenty here
     wasm.proxy = false;
+    return T;
+  })().catch((e) => { lib = null; throw e; }));
+}
+
+export function load(onProgress) {
+  if (extractor) return Promise.resolve();
+  if (loading) return loading;
+  loading = (async () => {
+    const T = await transformers();
     extractor = await T.pipeline('feature-extraction', 'Xenova/all-MiniLM-L6-v2', {
       dtype: 'q8', device: 'wasm',
       progress_callback: (p) => { if (onProgress && p.status === 'progress' && p.file?.endsWith('.onnx')) onProgress(p.progress / 100); },

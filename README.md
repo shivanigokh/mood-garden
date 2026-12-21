@@ -77,10 +77,17 @@ meet, combinations to try next, duplicates, and combined concepts you can turn
 into idea cards. The tags are yours to edit afterwards. Without a key, use the
 starter word list and tag notes by hand.
 
+## Reading handwriting on your device
+
+Scans are read by a small handwriting model (TrOCR small, about 63 MB) that runs
+in your browser: free, offline, and nothing leaves the device. It splits the
+note's ink into lines and reads each one, and drops lines it is unsure of, which
+are usually part of a drawing. The first scan loads the model, so it takes a
+little longer. If the model can't load, the older Tesseract reader is used.
+
 ## Reading handwriting with Claude (optional)
 
-The built-in reader works offline but struggles with handwriting and drawings.
-For much better reading, open **… → Claude: reading and analysis**, paste an Anthropic API
+For even better reading, open **… → Claude: reading and analysis**, paste an Anthropic API
 key (from platform.claude.com) and save. Claude then reads each note, and
 describes drawings in a few words. The key is kept only in your browser, the
 scan of each note is sent straight from your browser to Anthropic, and usage is
@@ -92,8 +99,9 @@ built-in reader.
 Every time you fix the text of a scanned note, the board keeps that note's scan
 and the right words as an example (the last 12, in your browser only). Claude is
 shown your recent examples before it reads a new note, so it learns how you
-form your letters. The built-in reader uses the words you've written before to
-correct near misses. Forget the examples under **… → Claude: reading and analysis**.
+form your letters. The on-device reader can't be retrained in the browser, but
+it learns in two ways: a note you corrected is recognised when you scan it again,
+and readings are nudged towards words you have typed or fixed on any note. Forget the examples under **… → Claude: reading and analysis**.
 
 ## Limits
 
@@ -123,7 +131,9 @@ answer. Rename, drag and merge freely.
   4.3.2 and the ONNX Runtime Web WebAssembly build it needs (Apache 2.0 and MIT).
   One unused model name is split in two in `transformers.min.js` so a secret
   scanner stops mistaking it for an API key.
-- `vendor/models/`: all-MiniLM-L6-v2 (quantised ONNX, Apache 2.0) for concept tagging.
+- `vendor/models/`: all-MiniLM-L6-v2 (quantised ONNX, Apache 2.0) for concept tagging,
+  and trocr-small-handwritten (quantised ONNX, MIT) for reading handwriting.
+- `js/hand-ocr.js`: the on-device handwriting reader.
 
 ## Licence
 

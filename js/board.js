@@ -5,9 +5,10 @@
 import * as Scan from './scan.js?v=8';
 import * as Ideas from './ideas.js?v=2';
 import * as Cloud from './cloud.js?v=4';
-import * as Hand from './hand.js?v=2';
+import * as Hand from './hand.js?v=3';
 import * as Concepts from './concepts.js?v=3';
-import * as LocalAI from './local-ai.js?v=5';
+import * as HandOCR from './hand-ocr.js?v=2';
+import * as LocalAI from './local-ai.js?v=6';
 
 const $ = (id) => document.getElementById(id);
 const NOTE = 180, GAP = 24;
@@ -697,6 +698,7 @@ $('ed-text').addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.me
 $('ed-save').addEventListener('click', () => {
   const text = $('ed-text').value.trim();
   snapshot();
+  if (text) Hand.addWords(text);
   if (editing.id) {
     const n = S.notes.find((x) => x.id === editing.id);
     if (n) {
@@ -1322,12 +1324,15 @@ async function readOne(c, fp) {
       if (!cloudWarned) { cloudWarned = true; toast(e?.status === 401 ? 'Your API key was not accepted. Using the built-in reader.' : 'Claude couldn’t be reached. Using the built-in reader.'); }
     }
   }
-  const r = await Scan.read(c);
+  // the handwriting model first; the older printed-text reader if it can't load
+  let r = null, hand = false;
+  try { r = await HandOCR.read(c); hand = true; } catch (e) { console.warn('handwriting model', e); }
+  if (!r) r = await Scan.read(c);
   // a note you've corrected before (or a rescan of it): trust your words
   const known = Hand.recall(r.text, fp);
   if (known) return { text: known, confidence: 100, recalled: true };
   // very unsure readings are usually a drawing or scribble: better blank than gibberish
-  if (r.text && r.confidence < 48) return { text: '', confidence: r.confidence };
+  if (r.text && r.confidence < (hand ? 40 : 48)) return { text: '', confidence: r.confidence };
   return { ...r, text: Hand.snap(r.text) };
 }
 
