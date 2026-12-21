@@ -33,6 +33,37 @@ export function load() {
   })().catch((e) => { parts = null; throw e; }));
 }
 
+// Drawings get in the way of reading: strokes much taller than a line of writing
+// (the sides of a bin, a door frame, a stick figure) are painted out first.
+export function dropDrawings(ink) {
+  const W = ink.width, H = ink.height, g = ink.getContext('2d');
+  const im = g.getImageData(0, 0, W, H), d = im.data;
+  const lab = new Int32Array(W * H).fill(-1);
+  const stack = [];
+  const maxH = H * 0.2, maxW = W * 0.75;
+  for (let s = 0; s < W * H; s++) {
+    if (lab[s] !== -1 || d[s * 4] >= 128) continue;
+    let x0 = W, x1 = 0, y0 = H, y1 = 0;
+    const px = [];
+    stack.push(s); lab[s] = s;
+    while (stack.length) {
+      const p = stack.pop(); px.push(p);
+      const x = p % W, y = (p / W) | 0;
+      if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
+      for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+        const nx = x + dx, ny = y + dy;
+        if (nx < 0 || ny < 0 || nx >= W || ny >= H) continue;
+        const q = ny * W + nx;
+        if (lab[q] === -1 && d[q * 4] < 128) { lab[q] = s; stack.push(q); }
+      }
+    }
+    const h = y1 - y0 + 1, w = x1 - x0 + 1;
+    if (h > maxH || (w > maxW && h > H * 0.08)) for (const p of px) { d[p * 4] = d[p * 4 + 1] = d[p * 4 + 2] = 255; }
+  }
+  g.putImageData(im, 0, 0);
+  return ink;
+}
+
 // split black-on-white ink into text lines: peaks of ink per row, cut at the valleys
 export function lines(ink) {
   const W = ink.width, H = ink.height;
@@ -89,7 +120,7 @@ export async function read(canvas) {
   if (amount < 0.004) return { text: '', confidence: 100, blank: true };
   const { T, processor, tokenizer, model, Sureness } = await load();
   const got = [];
-  for (const line of lines(ink)) {
+  for (const line of lines(dropDrawings(ink))) {
     const img = T.RawImage.fromCanvas(line);
     const { pixel_values } = await processor(img);
     const s = new Sureness();
@@ -98,9 +129,15 @@ export async function read(canvas) {
     const sure = s.lp.length ? Math.exp(s.lp.reduce((a, b) => a + b, 0) / s.lp.length) : 0;
     if ((text.match(/[A-Za-z]/g) || []).length >= 2) got.push({ text, sure });
   }
-  const kept = got.filter((g) => g.sure >= 0.45);
-  if (!kept.length) return { text: '', confidence: got.length ? 30 : 100, blank: !got.length };
+  // a lone "I" is usually a stray vertical stroke; keep it only at the start of a line
+  for (const g of got) g.text = g.text.split(' ').filter((w, i) => !/^I[.,]?$/.test(w) || (i === 0 && g.text.split(' ').length > 2 && !/^I\b.*\bI\b/.test(g.text))).join(' ');
+  for (const g of got) if ((g.text.match(/[A-Za-z]/g) || []).length < 2) g.sure = 0;
+  let kept = got.filter((g) => g.sure >= 0.42);
+  // nothing sure at all: still show the likeliest lines (marked unsure) rather than nothing
+  if (!kept.length) kept = got.filter((g) => g.sure >= 0.35);
+  if (!kept.length) return { lines: got.map((g) => `${g.text} ${g.sure.toFixed(2)}`), text: '', confidence: got.length ? 30 : 100, blank: !got.length };
   return {
+    lines: got.map((g) => `${g.text} ${g.sure.toFixed(2)}`),
     text: kept.map((g) => g.text).join(' '),
     confidence: Math.round(100 * kept.reduce((a, g) => a + g.sure, 0) / kept.length),
   };

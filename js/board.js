@@ -7,7 +7,7 @@ import * as Ideas from './ideas.js?v=2';
 import * as Cloud from './cloud.js?v=4';
 import * as Hand from './hand.js?v=3';
 import * as Concepts from './concepts.js?v=3';
-import * as HandOCR from './hand-ocr.js?v=2';
+import * as HandOCR from './hand-ocr.js?v=4';
 import * as LocalAI from './local-ai.js?v=6';
 
 const $ = (id) => document.getElementById(id);
@@ -1299,7 +1299,7 @@ function capture() {
       try {
         const r = await readOne(c, fp);
         const n = S.notes.find((x) => x.id === note.id);
-        if (n && !n.text) { n.text = r.text; n.readText = r.text; n.lowConf = !!r.text && r.confidence < 55; }
+        if (n && !n.text) { n.text = r.text; n.readText = r.text; n.lowConf = !!r.text && r.confidence < 55; n.reader = r.reader; }
         cap.textContent = r.text || (r.blank ? 'blank' : 'couldn’t read');
       } catch (e) {
         cap.textContent = 'reader failed';
@@ -1316,7 +1316,7 @@ function capture() {
   else if (dupes) toast('Those are already on the board');
 }
 // read one note: with Claude when a key is set, falling back to the built-in reader
-let cloudWarned = false;
+let cloudWarned = false, handWarned = false;
 async function readOne(c, fp) {
   if (Cloud.enabled()) {
     try { return await Cloud.readNote(c, Hand.examples()); } catch (e) {
@@ -1326,13 +1326,17 @@ async function readOne(c, fp) {
   }
   // the handwriting model first; the older printed-text reader if it can't load
   let r = null, hand = false;
-  try { r = await HandOCR.read(c); hand = true; } catch (e) { console.warn('handwriting model', e); }
+  try { r = await HandOCR.read(c); hand = true; } catch (e) {
+    console.warn('handwriting model', e);
+    if (!handWarned) { handWarned = true; toast('The handwriting model could not load here, so scans use the basic reader.'); }
+  }
   if (!r) r = await Scan.read(c);
+  r.reader = hand ? 'hand' : 'basic';
   // a note you've corrected before (or a rescan of it): trust your words
   const known = Hand.recall(r.text, fp);
-  if (known) return { text: known, confidence: 100, recalled: true };
+  if (known) return { text: known, confidence: 100, recalled: true, reader: r.reader };
   // very unsure readings are usually a drawing or scribble: better blank than gibberish
-  if (r.text && r.confidence < (hand ? 40 : 48)) return { text: '', confidence: r.confidence };
+  if (r.text && r.confidence < (hand ? 30 : 48)) return { text: '', confidence: r.confidence, reader: r.reader };
   return { ...r, text: Hand.snap(r.text) };
 }
 
@@ -1473,6 +1477,37 @@ function toast(msg) {
 // ---------------------------------------------------------------------------------------
 load();
 autoTag();
+rereadOld();
+
+// Notes scanned before the handwriting model came in (blank, or still the basic
+// reader's words that you never fixed) are read again in the background.
+async function rereadOld() {
+  const old = (list) => list.filter((n) => n.img && n.kind !== 'idea' && n.reader !== 'hand' && !n.reread && (!n.text || n.text === n.readText));
+  const ids = [...new Set([...old(S.notes), ...old(DB.notes)].map((n) => n.id))];
+  if (!ids.length || Cloud.enabled()) return;
+  let done = 0;
+  for (const id of ids) {
+    queue = queue.then(async () => {
+      const n = [...S.notes, ...DB.notes].find((x) => x.id === id);
+      if (!n) return;
+      try {
+        const im = new Image(); im.src = n.img; await im.decode();
+        const c = document.createElement('canvas'); c.width = im.width; c.height = im.height;
+        c.getContext('2d').drawImage(im, 0, 0);
+        const r = await readOne(c, n.fp);
+        if (r.reader !== 'hand') return;
+        for (const m of [...S.notes, ...DB.notes]) if (m.id === id && (!m.text || m.text === m.readText)) {
+          m.text = r.text; m.readText = r.text; m.lowConf = !!r.text && r.confidence < 55; m.reader = 'hand'; m.reread = true;
+          m.tags = m.auto ? [] : m.tags; m.tagged = null;
+        }
+        if (r.text) done++;
+        render(); save();
+      } catch (e) { console.warn('reread', e); }
+    });
+  }
+  await queue;
+  if (done) toast(`Read ${done} older note${done > 1 ? 's' : ''} again with the handwriting model. Double-click any to fix it.`);
+}
 placeNewcomers();
 applyView();
 render();
