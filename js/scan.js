@@ -72,13 +72,14 @@ export function detect(data, w, h) {
     let sp = 0, area = 0, sx = 0, sy = 0, sxx = 0, syy = 0, sxy = 0, hx = 0, hy = 0;
     stack[sp++] = s0;
     lab[s0] = cur;
-    const pts = [];
+    const pts = [], edge = [];
     while (sp) {
       const p = stack[--sp];
       const x = p % w, y = (p / w) | 0;
       area++; sx += x; sy += y; sxx += x * x; syy += y * y; sxy += x * y;
       if (m[p]) { const a = (hue[p] * Math.PI) / 180; hx += Math.cos(a); hy += Math.sin(a); }
       if ((area & 3) === 0) pts.push(p);
+      if (x === 0 || y === 0 || x === w - 1 || y === h - 1 || !mask[p - 1] || !mask[p + 1] || !mask[p - w] || !mask[p + w]) edge.push(x + 0.5, y + 0.5);
       if (x > 0 && mask[p - 1] && !lab[p - 1]) { lab[p - 1] = cur; stack[sp++] = p - 1; }
       if (x < w - 1 && mask[p + 1] && !lab[p + 1]) { lab[p + 1] = cur; stack[sp++] = p + 1; }
       if (y > 0 && mask[p - w] && !lab[p - w]) { lab[p - w] = cur; stack[sp++] = p - w; }
@@ -100,7 +101,12 @@ export function detect(data, w, h) {
     const a = (u1 - u0) / 2 + 0.5, b = (v1 - v0) / 2 + 0.5;
     const fill = area / (4 * a * b);
     const aspect = Math.max(a, b) / Math.max(1, Math.min(a, b));
-    if (fill < 0.82 || aspect > 2.4) continue; // a hand or face is rounder than a note
+    if (aspect > 2.4) continue;
+    // The outline (convex hull) of a note is a near-perfect rectangle even when fingers
+    // cover bits of it; a hand or face has a rounded outline.
+    const hull = convexHull(edge);
+    const hullA = polyArea(hull);
+    if (hullA / (4 * a * b) < 0.86 || area / hullA < 0.62) continue;
     // touching the frame edge: probably cut off
     if (cx - Math.max(a, b) < 1 || cy - Math.max(a, b) < 1 || cx + Math.max(a, b) > w - 2 || cy + Math.max(a, b) > h - 2) continue;
     let hh = (Math.atan2(hy, hx) * 180) / Math.PI;
@@ -109,9 +115,76 @@ export function detect(data, w, h) {
     const ci = (Math.round(cy) * w + Math.round(cx)) * 4;
     const [, s2, v2] = rgb2hsv(Math.min(255, data[ci] * gr), Math.min(255, data[ci + 1] * gg), Math.min(255, data[ci + 2] * gb));
     const oc = (u0 + u1) / 2, ov = (v0 + v1) / 2; // centre of the box, not of the mass
-    out.push({ cx: cx + oc * ca - ov * sa, cy: cy + oc * sa + ov * ca, a, b, angle: ang, colour: colourName(hh, Math.max(s2, 0.3), v2), fill });
+    const rcx = cx + oc * ca - ov * sa, rcy = cy + oc * sa + ov * ca;
+    const quad = noteCorners(hull, rcx, rcy, a, b, ang);
+    out.push({ cx: rcx, cy: rcy, a, b, angle: ang, colour: colourName(hh, Math.max(s2, 0.3), v2), fill, quad });
   }
   return out;
+}
+
+// convex hull of a flat [x0, y0, x1, y1, ...] list (monotone chain), counter-clockwise
+function convexHull(flat) {
+  const P = [];
+  for (let i = 0; i < flat.length; i += 2) P.push([flat[i], flat[i + 1]]);
+  P.sort((p, q) => p[0] - q[0] || p[1] - q[1]);
+  if (P.length < 3) return P;
+  const cross = (o, a, b) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
+  const lo = [], up = [];
+  for (const p of P) { while (lo.length >= 2 && cross(lo[lo.length - 2], lo[lo.length - 1], p) <= 0) lo.pop(); lo.push(p); }
+  for (let i = P.length - 1; i >= 0; i--) { const p = P[i]; while (up.length >= 2 && cross(up[up.length - 2], up[up.length - 1], p) <= 0) up.pop(); up.push(p); }
+  lo.pop(); up.pop();
+  return lo.concat(up);
+}
+function polyArea(H) {
+  let A = 0;
+  for (let i = 0; i < H.length; i++) { const p = H[i], q = H[(i + 1) % H.length]; A += p[0] * q[1] - q[0] * p[1]; }
+  return Math.abs(A) / 2 + 1;
+}
+
+// The note's four corners, top-left first, clockwise. Each side is a line fitted to the
+// outline's edges facing that way, so a finger over a corner does not move the corner:
+// the two sides are extended until they meet.
+function noteCorners(hull, cx, cy, a, b, ang) {
+  const ca = Math.cos(ang), sa = Math.sin(ang);
+  // outward directions: right (+u), bottom (+v), left (-u), top (-v)
+  const dirs = [[ca, sa], [-sa, ca], [-ca, -sa], [sa, -ca]];
+  const sides = dirs.map(() => ({ L: 0, mx: 0, my: 0, tx: 0, ty: 0 }));
+  for (let i = 0; i < hull.length; i++) {
+    const P = hull[i], Q = hull[(i + 1) % hull.length];
+    const dx = Q[0] - P[0], dy = Q[1] - P[1], L = Math.hypot(dx, dy);
+    if (L < 1e-6) continue;
+    let nx = dy / L, ny = -dx / L;
+    const midx = (P[0] + Q[0]) / 2, midy = (P[1] + Q[1]) / 2;
+    if (nx * (midx - cx) + ny * (midy - cy) < 0) { nx = -nx; ny = -ny; }
+    for (let k = 0; k < 4; k++) {
+      if (nx * dirs[k][0] + ny * dirs[k][1] > 0.87) { // within 30 degrees
+        const sd = sides[k];
+        // tangent pointing the same way for every edge of this side
+        let tx = dx / L, ty = dy / L;
+        if (tx * -dirs[k][1] + ty * dirs[k][0] < 0) { tx = -tx; ty = -ty; }
+        sd.L += L; sd.mx += midx * L; sd.my += midy * L; sd.tx += tx * L; sd.ty += ty * L;
+      }
+    }
+  }
+  const span = [2 * b, 2 * a, 2 * b, 2 * a];
+  const lines = sides.map((sd, k) => {
+    if (sd.L < span[k] * 0.5) return null; // too little of this side is visible
+    const t = Math.hypot(sd.tx, sd.ty);
+    return { px: sd.mx / sd.L, py: sd.my / sd.L, dx: sd.tx / t, dy: sd.ty / t };
+  });
+  // fall back on the box's corner if a side could not be found
+  const boxCorner = (su, sv) => [cx + su * a * ca - sv * b * sa, cy + su * a * sa + sv * b * ca];
+  const meet = (l1, l2, fallback) => {
+    if (!l1 || !l2) return fallback;
+    const den = l1.dx * l2.dy - l1.dy * l2.dx;
+    if (Math.abs(den) < 0.2) return fallback;
+    const t = ((l2.px - l1.px) * l2.dy - (l2.py - l1.py) * l2.dx) / den;
+    const p = [l1.px + t * l1.dx, l1.py + t * l1.dy];
+    // a corner far outside the box is a bad fit
+    return Math.hypot(p[0] - fallback[0], p[1] - fallback[1]) > 0.25 * Math.min(a, b) * 2 ? fallback : p;
+  };
+  const [R, B, Lf, T] = lines;
+  return [meet(T, Lf, boxCorner(-1, -1)), meet(T, R, boxCorner(1, -1)), meet(B, R, boxCorner(1, 1)), meet(B, Lf, boxCorner(-1, 1))];
 }
 
 // turn the box so it is as tight as possible (between -45 and 45 degrees)
@@ -159,7 +232,53 @@ function morph(src, w, h, r, grow) {
 }
 
 // Cut one note out of the full-size frame, turned straight. scale: full / small.
-export function crop(src, rect, scale, size = 320) {
+export function crop(src, rect, scale, size = 360) {
+  if (!rect.quad) return cropBox(src, rect, scale, size);
+  const Q = rect.quad.map(([x, y]) => [x * scale, y * scale]);
+  const dist = (p, q) => Math.hypot(p[0] - q[0], p[1] - q[1]);
+  const qw = (dist(Q[0], Q[1]) + dist(Q[3], Q[2])) / 2, qh = (dist(Q[0], Q[3]) + dist(Q[1], Q[2])) / 2;
+  const outW = qw >= qh ? size : Math.round((size * qw) / qh), outH = qw >= qh ? Math.round((size * qh) / qw) : size;
+  if (!src._px) src._px = src.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, src.width, src.height);
+  const S = src._px, sd = S.data, SW = S.width, SH = S.height;
+  const c = document.createElement('canvas');
+  c.width = outW; c.height = outH;
+  const g = c.getContext('2d', { willReadFrequently: true });
+  const out = g.createImageData(outW, outH), od = out.data;
+  const H = squareToQuad(Q);
+  const inset = 0.025; // trim the very edge: it is where the background shows through
+  for (let y = 0; y < outH; y++) {
+    const v = inset + ((y + 0.5) / outH) * (1 - 2 * inset);
+    for (let x = 0; x < outW; x++) {
+      const u = inset + ((x + 0.5) / outW) * (1 - 2 * inset);
+      const w = H[6] * u + H[7] * v + 1;
+      const sx = (H[0] * u + H[1] * v + H[2]) / w - 0.5, sy = (H[3] * u + H[4] * v + H[5]) / w - 0.5;
+      const x0 = Math.max(0, Math.min(SW - 2, Math.floor(sx))), y0 = Math.max(0, Math.min(SH - 2, Math.floor(sy)));
+      const fx = Math.min(1, Math.max(0, sx - x0)), fy = Math.min(1, Math.max(0, sy - y0));
+      const i00 = (y0 * SW + x0) * 4, i10 = i00 + 4, i01 = i00 + SW * 4, i11 = i01 + 4;
+      const o = (y * outW + x) * 4;
+      for (let ch = 0; ch < 3; ch++) {
+        od[o + ch] = (sd[i00 + ch] * (1 - fx) + sd[i10 + ch] * fx) * (1 - fy) + (sd[i01 + ch] * (1 - fx) + sd[i11 + ch] * fx) * fy;
+      }
+      od[o + 3] = 255;
+    }
+  }
+  g.putImageData(out, 0, 0);
+  return c;
+}
+// projective map from the unit square (0,0)(1,0)(1,1)(0,1) to the quad
+function squareToQuad(Q) {
+  const [[x0, y0], [x1, y1], [x2, y2], [x3, y3]] = Q;
+  const dx1 = x1 - x2, dx2 = x3 - x2, dy1 = y1 - y2, dy2 = y3 - y2;
+  const sx = x0 - x1 + x2 - x3, sy = y0 - y1 + y2 - y3;
+  let g = 0, h = 0;
+  if (Math.abs(sx) > 1e-9 || Math.abs(sy) > 1e-9) {
+    const den = dx1 * dy2 - dx2 * dy1;
+    g = (sx * dy2 - dx2 * sy) / den;
+    h = (dx1 * sy - sx * dy1) / den;
+  }
+  return [x1 - x0 + g * x1, x3 - x0 + h * x3, x0, y1 - y0 + g * y1, y3 - y0 + h * y3, y0, g, h];
+}
+function cropBox(src, rect, scale, size) {
   const a = rect.a * scale * 0.97, b = rect.b * scale * 0.97;
   const outW = a >= b ? size : Math.round((size * a) / b), outH = a >= b ? Math.round((size * b) / a) : size;
   const c = document.createElement('canvas');
@@ -171,6 +290,136 @@ export function crop(src, rect, scale, size = 320) {
   g.rotate(-rect.angle);
   g.drawImage(src, -rect.cx * scale, -rect.cy * scale);
   return c;
+}
+
+// Turn a photo of a note into a clean scan: even paper colour, crisp ink, and anything
+// that is not paper or ink (fingers, a strip of background) painted over with paper.
+export function clean(canvas) {
+  const W = canvas.width, H = canvas.height, n = W * H;
+  const g0 = canvas.getContext('2d', { willReadFrequently: true });
+  const d = g0.getImageData(0, 0, W, H).data;
+  const lum = new Float32Array(n);
+  for (let i = 0; i < n; i++) lum[i] = 0.3 * d[i * 4] + 0.59 * d[i * 4 + 1] + 0.11 * d[i * 4 + 2];
+  // paper colour: the bright majority (ink is darker, glare is rarer)
+  const sorted = Float32Array.from(lum).sort();
+  const lo = sorted[Math.floor(n * 0.45)], hi = sorted[Math.floor(n * 0.97)];
+  let pr = 0, pg = 0, pb = 0, pn = 0;
+  for (let i = 0; i < n; i++) if (lum[i] >= lo && lum[i] <= hi) { pr += d[i * 4]; pg += d[i * 4 + 1]; pb += d[i * 4 + 2]; pn++; }
+  pr /= pn; pg /= pn; pb /= pn;
+  const paperish = (i) => {
+    const r = d[i * 4], g = d[i * 4 + 1], b = d[i * 4 + 2], s = r + g + b + 1, ps = pr + pg + pb;
+    return Math.abs(r / s - pr / ps) + Math.abs(g / s - pg / ps) + Math.abs(b / s - pb / ps) < 0.06 && lum[i] > lo * 0.8;
+  };
+  // lighting across the note: paper colour in a coarse grid, then smoothed
+  const G = 6, cell = [];
+  for (let gy = 0; gy < G; gy++) for (let gx = 0; gx < G; gx++) {
+    let r = 0, gg = 0, b = 0, k = 0;
+    const xa = Math.floor((gx * W) / G), xb = Math.floor(((gx + 1) * W) / G), ya = Math.floor((gy * H) / G), yb = Math.floor(((gy + 1) * H) / G);
+    for (let y = ya; y < yb; y++) for (let x = xa; x < xb; x++) { const i = y * W + x; if (paperish(i)) { r += d[i * 4]; gg += d[i * 4 + 1]; b += d[i * 4 + 2]; k++; } }
+    const enough = k > ((xb - xa) * (yb - ya)) * 0.15;
+    cell.push(enough ? [r / k, gg / k, b / k] : null);
+  }
+  for (let i = 0; i < cell.length; i++) if (!cell[i]) cell[i] = [pr, pg, pb];
+  const bgAt = (x, y, ch) => {
+    const fx = Math.min(G - 1.001, Math.max(0, (x / W) * G - 0.5)), fy = Math.min(G - 1.001, Math.max(0, (y / H) * G - 0.5));
+    const x0 = Math.floor(fx), y0 = Math.floor(fy), tx = fx - x0, ty = fy - y0;
+    const c00 = cell[y0 * G + x0][ch], c10 = cell[y0 * G + x0 + 1][ch], c01 = cell[(y0 + 1) * G + x0][ch], c11 = cell[(y0 + 1) * G + x0 + 1][ch];
+    return (c00 * (1 - tx) + c10 * tx) * (1 - ty) + (c01 * (1 - tx) + c11 * tx) * ty;
+  };
+  const [ph, ps] = rgb2hsv(pr, pg, pb);
+  const paperWarm = ph < 55 || ph > 330 || ps < 0.12; // skin is hard to tell from orange, pink or white paper
+  const mn = new Float32Array(n), other = new Uint8Array(n);
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const i = y * W + x, r = d[i * 4], g = d[i * 4 + 1], b = d[i * 4 + 2];
+    const br = bgAt(x, y, 0), bgg = bgAt(x, y, 1), bb = bgAt(x, y, 2);
+    const rr = r / Math.max(1, br), rg = g / Math.max(1, bgg), rb = b / Math.max(1, bb);
+    mn[i] = Math.min(rr, rg, rb);
+    const mx = Math.max(rr, rg, rb);
+    const [hh, s, v] = rgb2hsv(r, g, b);
+    // ink is never brighter than the paper in any channel; skin over blue, green or
+    // yellow paper is (its red), and its warm hue gives it away on cool paper
+    const skin = !paperWarm && (hh < 45 || hh > 340) && s > 0.15 && s < 0.75 && v > 0.25;
+    if (mx > 1.15 && mn[i] < 0.97) other[i] = 1;
+    else if (skin) other[i] = 1;
+  }
+  // ink threshold from this note's own histogram (Otsu), within sensible bounds
+  const hist = new Float64Array(100);
+  for (let i = 0; i < n; i++) if (!other[i]) hist[Math.min(99, Math.max(0, (mn[i] * 80) | 0))]++;
+  let tot = 0, sumAll = 0;
+  for (let k = 0; k < 100; k++) { tot += hist[k]; sumAll += k * hist[k]; }
+  let wB = 0, sB = 0, best = -1, cut = 50;
+  for (let k = 0; k < 100; k++) {
+    wB += hist[k]; sB += k * hist[k];
+    const wF = tot - wB;
+    if (!wB || !wF) continue;
+    const mB = sB / wB, mF = (sumAll - sB) / wF, bt = wB * wF * (mB - mF) * (mB - mF);
+    if (bt > best) { best = bt; cut = k + 0.5; }
+  }
+  const thr = Math.min(0.8, Math.max(0.6, cut / 80));
+  // big solid dark areas touching the edge are background or a shadowed finger, not ink
+  const dark = new Uint8Array(n);
+  for (let i = 0; i < n; i++) dark[i] = !other[i] && mn[i] < thr ? 1 : 0;
+  clearEdgeSolids(dark, other, W, H);
+  // grow the "other" areas a little to take their soft edges and shadows with them
+  const grown = growMask(other, W, H, Math.max(2, Math.round(W / 120)));
+  // paint the scan
+  const top = Math.max(pr, pg, pb), lift = 248 / Math.max(1, top);
+  const P = [Math.min(255, pr * lift), Math.min(255, pg * lift), Math.min(255, pb * lift)];
+  const out = g0.createImageData(W, H), od = out.data;
+  const a0 = thr - 0.16, a1 = thr + 0.04;
+  for (let i = 0; i < n; i++) {
+    const o = i * 4;
+    if (grown[i]) { od[o] = P[0]; od[o + 1] = P[1]; od[o + 2] = P[2]; od[o + 3] = 255; continue; }
+    let k = (mn[i] - a0) / (a1 - a0);
+    k = k < 0 ? 0 : k > 1 ? 1 : k * k * (3 - 2 * k);
+    // ink keeps its own hue, just darker and stronger
+    for (let ch = 0; ch < 3; ch++) od[o + ch] = d[o + ch] * 0.45 * (1 - k) + P[ch] * k;
+    od[o + 3] = 255;
+  }
+  const c = document.createElement('canvas');
+  c.width = W; c.height = H;
+  c.getContext('2d').putImageData(out, 0, 0);
+  return c;
+}
+// dark blobs that reach the edge and are thick (not pen strokes) join "other"
+function clearEdgeSolids(dark, other, W, H) {
+  const n = W * H, lab = new Uint8Array(n), stack = new Int32Array(n);
+  const R = Math.max(3, Math.round(W * 0.014)), ii = new Int32Array((W + 1) * (H + 1));
+  for (let y = 0; y < H; y++) { let row = 0; for (let x = 0; x < W; x++) { row += dark[y * W + x]; ii[(y + 1) * (W + 1) + x + 1] = ii[y * (W + 1) + x + 1] + row; } }
+  const full = (2 * R + 1) * (2 * R + 1);
+  const thick = (x, y) => x >= R && y >= R && x < W - R && y < H - R &&
+    ii[(y + R + 1) * (W + 1) + x + R + 1] - ii[(y - R) * (W + 1) + x + R + 1] - ii[(y + R + 1) * (W + 1) + x - R] + ii[(y - R) * (W + 1) + x - R] === full;
+  for (let s0 = 0; s0 < n; s0++) {
+    if (!dark[s0] || lab[s0]) continue;
+    let sp = 0, core = 0, touches = false;
+    const pix = [];
+    stack[sp++] = s0; lab[s0] = 1;
+    while (sp) {
+      const p = stack[--sp], x = p % W, y = (p / W) | 0;
+      pix.push(p);
+      if (x <= 1 || y <= 1 || x >= W - 2 || y >= H - 2) touches = true;
+      if ((pix.length & 1) && thick(x, y)) core++;
+      if (x > 0 && dark[p - 1] && !lab[p - 1]) { lab[p - 1] = 1; stack[sp++] = p - 1; }
+      if (x < W - 1 && dark[p + 1] && !lab[p + 1]) { lab[p + 1] = 1; stack[sp++] = p + 1; }
+      if (y > 0 && dark[p - W] && !lab[p - W]) { lab[p - W] = 1; stack[sp++] = p - W; }
+      if (y < H - 1 && dark[p + W] && !lab[p + W]) { lab[p + W] = 1; stack[sp++] = p + W; }
+    }
+    if (touches && core > 8) for (const p of pix) other[p] = 1;
+  }
+}
+function growMask(m, W, H, r) {
+  const t = new Uint8Array(m.length), o = new Uint8Array(m.length);
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    let v = 0;
+    for (let k = -r; k <= r && !v; k++) { const xx = x + k; if (xx >= 0 && xx < W && m[y * W + xx]) v = 1; }
+    t[y * W + x] = v;
+  }
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    let v = 0;
+    for (let k = -r; k <= r && !v; k++) { const yy = y + k; if (yy >= 0 && yy < H && t[yy * W + x]) v = 1; }
+    o[y * W + x] = v;
+  }
+  return o;
 }
 
 // a small fingerprint of the note's ink, to spot a note that is already on the wall

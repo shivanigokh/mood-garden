@@ -2,7 +2,7 @@
 // Scan notes with the camera, move them around, then let the logic in ideas.js sort
 // them into categories, triangulate the themes several people agree on, and combine
 // duplicates and whole categories into single ideas. Saved in this browser only.
-import * as Scan from './scan.js?v=3';
+import * as Scan from './scan.js?v=4';
 import * as Ideas from './ideas.js?v=2';
 
 const $ = (id) => document.getElementById(id);
@@ -728,6 +728,17 @@ function drawOverlay(vw, vh, sw) {
   const ox = (overlay.width - vw * k) / 2, oy = (overlay.height - vh * k) / 2;
   const s = (vw / sw) * k;
   for (const q of lastRects) {
+    if (q.quad) {
+      octx.strokeStyle = '#2f6fed';
+      octx.fillStyle = 'rgba(47,111,237,0.12)';
+      octx.lineWidth = 4 * dpr;
+      octx.setLineDash([]);
+      octx.lineJoin = 'round';
+      octx.beginPath();
+      q.quad.forEach(([x, y], i) => (i ? octx.lineTo(ox + x * s, oy + y * s) : octx.moveTo(ox + x * s, oy + y * s)));
+      octx.closePath(); octx.fill(); octx.stroke();
+      continue;
+    }
     octx.save();
     const cx = ox + q.cx * s, cy = oy + q.cy * s;
     octx.translate(cx, cy);
@@ -755,7 +766,7 @@ function capture() {
   let added = 0, dupes = 0;
   const spots = freeSpots(rects.length + pending);
   rects.forEach((rect) => {
-    const c = Scan.crop(full, rect, scale);
+    const c = Scan.clean(Scan.crop(full, rect, scale));
     const fp = Scan.fingerprint(c);
     // already on the wall from an earlier capture? (same colour and the same ink)
     const inkBits = (fp.match(/1/g) || []).length;
