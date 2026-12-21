@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <title>Idea Wall</title>
   <meta name="description" content="Scan your paper post-its with the camera onto a virtual whiteboard, then sort, triangulate and combine the ideas." />
-  <link rel="stylesheet" href="board.css?v=10" />
+  <link rel="stylesheet" href="board.css?v=12" />
 </head>
 <body>
   <header class="bar">
@@ -87,6 +87,12 @@
         <div class="ed-tags" id="ed-tags"></div>
         <input id="ed-tag-new" type="text" placeholder="Add a concept, then Enter" />
       </div>
+      <div class="ed-expand" id="ed-expand-wrap">
+        <button id="ed-expand">✦ Expand this idea</button>
+        <div id="ed-exp-note" class="small"></div>
+        <div id="ed-exp-out" class="exp-out" hidden></div>
+        <button id="ed-exp-card" hidden>Put it on the board as an idea card</button>
+      </div>
       <label class="ed-board">Board <select id="ed-board"></select></label>
       <div class="row">
         <button id="ed-del" class="danger">Delete</button>
@@ -129,6 +135,6 @@
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
   <script src="vendor/tesseract/tesseract.min.js?v=7.0.0"></script>
-  <script type="module" src="js/board.js?v=26"></script>
+  <script type="module" src="js/board.js?v=28"></script>
 </body>
 </html>

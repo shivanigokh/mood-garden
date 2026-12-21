@@ -67,6 +67,18 @@ change a note's concepts by hand, that note becomes an example of those
 concepts, so the tagging learns what your concepts mean. The model loads the
 first time you press the button, which takes a few seconds.
 
+## Expanding an idea
+
+Double-click a note and press **Expand this idea**. A small writing model
+(Qwen2.5 1.5B Instruct) grows the note into what it is, how it works (parts,
+sensors, actuators), a moment of use, why it's interesting, bolder twists and a
+question to prototype. It keeps the idea's humour. **Put it on the board as an
+idea card** adds the result next to the note.
+
+It's free and the note never leaves your device, but the model is too big to
+ship with the board: the first use downloads about 1.2 GB from Hugging Face and
+the browser keeps it. It needs WebGPU (current Chrome, Edge or Safari on a Mac).
+
 ## Finding concepts with Claude (optional)
 
 With a Claude key added, Insights has **Find concepts with Claude**. Claude reads
@@ -134,6 +146,7 @@ answer. Rename, drag and merge freely.
 - `vendor/models/`: all-MiniLM-L6-v2 (quantised ONNX, Apache 2.0) for concept tagging,
   and trocr-small-handwritten (quantised ONNX, MIT) for reading handwriting.
 - `js/hand-ocr.js`: the on-device handwriting reader.
+- `js/expand.js`: expanding an idea with the on-device writing model.
 
 ## Licence
 

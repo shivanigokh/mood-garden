@@ -8,6 +8,7 @@ import * as Cloud from './cloud.js?v=4';
 import * as Hand from './hand.js?v=3';
 import * as Concepts from './concepts.js?v=3';
 import * as HandOCR from './hand-ocr.js?v=4';
+import * as Expand from './expand.js?v=2';
 import * as LocalAI from './local-ai.js?v=6';
 
 const $ = (id) => document.getElementById(id);
@@ -254,7 +255,7 @@ function fillNote(el, n) {
     if (n.kind === 'idea') {
       const k = document.createElement('div');
       k.className = 'kicker';
-      k.textContent = `Combined idea · ${n.sources?.length || 0} notes`;
+      k.textContent = n.expanded ? 'Expanded idea' : `Combined idea · ${n.sources?.length || 0} note${n.sources?.length === 1 ? '' : 's'}`;
       el.appendChild(k);
     }
     if (n.img) {
@@ -627,6 +628,7 @@ function openEditor(id, at = null) {
   $('ed-img').hidden = !n?.img;
   if (n?.img) $('ed-img').src = n.img;
   $('ed-del').hidden = !n;
+  paintExpand(n);
   $('ed-reread').hidden = !n?.img; $('ed-reread').disabled = false; $('ed-reread').textContent = 'Read text from photo';
   const sel = $('ed-board');
   sel.replaceChildren(...[...DB.boards.map((b) => [b.id, b.name]), ['', 'Main board only']].map(([v, t]) => { const o = document.createElement('option'); o.value = v; o.textContent = t; return o; }));
@@ -1151,7 +1153,7 @@ function makeIdea(c) {
   const ns = c.notes.map((id) => S.notes.find((n) => n.id === id)).filter(Boolean);
   const b = bounds(ns);
   const id = uid();
-  S.notes.push({ id, kind: 'idea', text: c.text, color: 'white', sources: c.notes.slice(), tags: c.tags || [], x: b ? b.x1 + GAP * 2 : 0, y: b ? b.y0 : 0, tilt: 0 });
+  S.notes.push({ id, kind: 'idea', text: c.text, color: 'white', sources: c.notes.slice(), tags: c.tags || [], ...(c.expanded ? { expanded: true } : {}), x: b ? b.x1 + GAP * 2 : 0, y: b ? b.y0 : 0, tilt: 0 });
   // with category boxes on the board, lay them out again so the card sits at the front of its box
   if (S.frames.length) sortIntoCategories(currentGroups(), true);
   else { render(); save(); refreshInsights(); }
@@ -1482,6 +1484,53 @@ rereadOld();
 
 // Notes scanned before the handwriting model came in (blank, or still the basic
 // reader's words that you never fixed) are read again in the background.
+// expanding an idea with the on-device writing model
+let expanding = null;
+function paintExpand(n) {
+  const b = $('ed-expand'), out = $('ed-exp-out'), note = $('ed-exp-note');
+  $('ed-expand-wrap').hidden = !n || n.kind === 'idea';
+  const busy = expanding && expanding === n?.id;
+  b.disabled = !!expanding;
+  b.textContent = busy ? 'Expanding…' : n?.expansion ? '✦ Expand again' : '✦ Expand this idea';
+  out.hidden = !n?.expansion && !busy;
+  if (!busy) out.textContent = n?.expansion || '';
+  $('ed-exp-card').hidden = !n?.expansion || busy;
+  note.textContent = busy ? '' : Expand.downloaded() ? 'Free, and written on this device.'
+    : `Free, and written on this device. The first time, it downloads a writing model (${Expand.SIZE}, once).`;
+}
+$('ed-expand').addEventListener('click', async () => {
+  const n = editing?.id && S.notes.find((x) => x.id === editing.id);
+  const idea = $('ed-text').value.trim();
+  if (!n || !idea || expanding) { if (!idea) toast('Write the idea first'); return; }
+  expanding = n.id;
+  paintExpand(n);
+  const out = $('ed-exp-out'), note = $('ed-exp-note');
+  out.hidden = false; out.textContent = '';
+  try {
+    if (!Expand.ready()) {
+      note.textContent = Expand.downloaded() ? 'Starting the writing model…' : 'Downloading the writing model…';
+      await Expand.load((f) => { if (editing?.id === n.id) note.textContent = `Downloading the writing model… ${Math.round(f * 100)}% of ${Expand.SIZE} (once only)`; });
+    }
+    if (editing?.id === n.id) note.textContent = 'Writing…';
+    const text = await Expand.expand(idea, editing?.tags || n.tags || [], (t) => { if (editing?.id === n.id) { out.textContent = t; out.scrollTop = out.scrollHeight; } });
+    n.expansion = text;
+    save();
+  } catch (e) {
+    console.warn('expand', e);
+    toast(String(e?.message) === 'no-webgpu' ? 'Expanding needs WebGPU. Try the latest Chrome or Safari.' : 'The writing model couldn’t run in this browser.');
+    out.hidden = !n.expansion; out.textContent = n.expansion || '';
+  }
+  expanding = null;
+  if (editing?.id === n.id) paintExpand(n);
+});
+$('ed-exp-card').addEventListener('click', () => {
+  const n = editing?.id && S.notes.find((x) => x.id === editing.id);
+  if (!n?.expansion) return;
+  const title = $('ed-text').value.trim() || n.text;
+  closeEditor();
+  makeIdea({ text: `${title}\n\n${n.expansion}`, notes: [n.id], tags: n.tags || [], expanded: true });
+});
+
 // read a note's saved photo again (no camera needed)
 async function readImg(img, fp) {
   const im = new Image(); im.src = img; await im.decode();
