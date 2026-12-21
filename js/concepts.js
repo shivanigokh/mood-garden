@@ -56,20 +56,21 @@ export function overlaps(notes) {
   return { meet: meet.slice(0, 12), empty: empty.slice(0, 8), hubs };
 }
 
-// groups for laying the board out by concept: a note can only sit in one box, so it goes
-// in the box of its busiest concept (its other concepts still show on the note)
+// groups for laying the board out by concept. A note can only sit in one box: it goes
+// in the box of its main concept (the first one it was given that has a box), and
+// threads on the board tie it to the boxes of its other concepts. Every concept shared
+// by two or more notes gets a box, even if no note lives in it.
 export function groups(notes) {
-  const used = inUse(notes);
-  const order = used.map((c) => c.name);
-  const size = new Map(used.map((c) => [c.name.toLowerCase(), c.notes.length]));
-  const by = new Map(order.map((c) => [c.toLowerCase(), []]));
+  const used = inUse(notes).filter((c) => c.notes.length >= 2);
+  const boxes = new Map(used.map((c) => [c.name.toLowerCase(), { name: c.name, notes: [] }]));
   const none = [];
   for (const n of notes) {
-    const t = [...(n.tags || [])].sort((a, b) => (size.get(b.toLowerCase()) || 0) - (size.get(a.toLowerCase()) || 0))[0];
-    if (t && by.has(t.toLowerCase())) by.get(t.toLowerCase()).push(n.id);
+    const home = (n.tags || []).map((t) => boxes.get(t.toLowerCase())).find(Boolean);
+    if (home) home.notes.push(n.id);
     else none.push(n.id);
   }
-  const gs = order.map((c) => ({ name: c, notes: by.get(c.toLowerCase()) })).filter((g) => g.notes.length);
-  if (none.length) gs.push({ name: 'No concept yet', notes: none, loose: true });
+  // fullest boxes first, empty ones (thread targets only) at the end
+  const gs = [...boxes.values()].sort((a, b) => b.notes.length - a.notes.length);
+  if (none.length) gs.push({ name: 'No shared concept yet', notes: none, loose: true });
   return gs;
 }
