@@ -2,7 +2,7 @@
 // Scan notes with the camera, move them around, then let the logic in ideas.js sort
 // them into categories, triangulate the themes several people agree on, and combine
 // duplicates and whole categories into single ideas. Saved in this browser only.
-import * as Scan from './scan.js?v=2';
+import * as Scan from './scan.js?v=3';
 import * as Ideas from './ideas.js?v=2';
 
 const $ = (id) => document.getElementById(id);
@@ -667,6 +667,11 @@ async function openScanner() {
   try {
     stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment', width: { ideal: 1920 }, height: { ideal: 1080 } }, audio: false });
     video.srcObject = stream;
+    // a laptop or selfie camera feels natural mirrored; a back camera does not.
+    // Only the view is flipped: notes are still cut out the right way round.
+    const facing = stream.getVideoTracks()[0]?.getSettings?.().facingMode;
+    const saved = localStorage.getItem('idea-wall-mirror');
+    setMirror(saved !== null ? saved === '1' : facing !== 'environment');
     await video.play().catch(() => {});
     await new Promise((r) => (video.readyState >= 2 ? r() : video.addEventListener('loadeddata', r, { once: true })));
     scanning = true;
@@ -676,6 +681,14 @@ async function openScanner() {
     $('scan-hint').textContent = e?.name === 'NotAllowedError' ? 'Camera blocked. Allow it in the address bar and try again.' : 'No camera found.';
   }
 }
+function setMirror(on) {
+  $('mirror').checked = on;
+  $('scanner').querySelector('.cam').classList.toggle('mirror', on);
+}
+$('mirror').addEventListener('change', (e) => {
+  setMirror(e.target.checked);
+  localStorage.setItem('idea-wall-mirror', e.target.checked ? '1' : '0');
+});
 function closeScanner() {
   scanning = false;
   if (stream) for (const t of stream.getTracks()) t.stop();
