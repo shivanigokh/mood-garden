@@ -829,7 +829,10 @@ function sortIntoCategories(groups = null, quiet = false, silent = false) {
   if (quiet) return refreshInsights();
   setTimeout(fit, 60);
   refreshInsights();
-  toast(`Laid out in ${groups.filter((g) => !g.loose).length} box${groups.filter((g) => !g.loose).length === 1 ? '' : 'es'}. Drag notes between boxes to change them.`);
+  const boxes = groups.filter((g) => !g.loose).length, threads = linksEl.querySelectorAll('path.thread').length;
+  const tagged = S.notes.filter((n) => n.kind !== 'idea' && n.tags?.length).length;
+  toast(`Laid out in ${boxes} box${boxes === 1 ? '' : 'es'}` + (threads ? ` with ${threads} thread${threads === 1 ? '' : 's'} to notes’ other concepts.`
+    : tagged ? '. No threads yet: no note has a second concept shared with another note.' : '. No threads yet: notes need concepts first.'));
 }
 $('btn-sort').addEventListener('click', async () => {
   if (S.notes.some(needsTags)) { toast('Finding concepts…'); await autoTag(true); }
