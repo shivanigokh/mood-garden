@@ -6,7 +6,7 @@ import * as Scan from './scan.js?v=8';
 import * as Ideas from './ideas.js?v=2';
 import * as Cloud from './cloud.js?v=4';
 import * as Hand from './hand.js?v=3';
-import * as Concepts from './concepts.js?v=4';
+import * as Concepts from './concepts.js?v=5';
 import * as HandOCR from './hand-ocr.js?v=4';
 import * as Expand from './expand.js?v=3';
 import * as LocalAI from './local-ai.js?v=6';
@@ -290,14 +290,18 @@ function fillNote(el, n) {
     }
   }
   el.style.transform = `translate(${n.x}px, ${n.y}px) rotate(${n.tilt || 0}deg)`;
+  const hub = n.kind !== 'idea' && S.frames.length ? homeHub(n) : null;
+  el.classList.toggle('pinned', !!hub);
+  if (hub) el.style.setProperty('--pin', threadColour(hub.name));
   el.classList.toggle('selected', selected.has(n.id));
   el.classList.toggle('dim', !!highlight && !highlight.ids.has(n.id));
   el.classList.toggle('lit', !!highlight && highlight.ids.has(n.id));
 }
 function frameEl(f) {
   const el = document.createElement('div');
-  el.className = 'frame';
+  el.className = 'frame' + (f.hub ? ' hub' : '') + (f.loose ? ' loose' : '');
   el.dataset.id = f.id;
+  if (f.hub) el.style.setProperty('--c', f.loose ? '#8a867c' : threadColour(f.name));
   Object.assign(el.style, { left: f.x + 'px', top: f.y + 'px', width: f.w + 'px', height: f.h + 'px' });
   const t = document.createElement('div');
   t.className = 'title';
@@ -311,7 +315,7 @@ function frameEl(f) {
   const x = document.createElement('button');
   x.className = 'x';
   x.textContent = '×';
-  x.title = 'Remove this category box (the notes stay)';
+  x.title = f.hub ? 'Remove this concept label (the notes stay)' : 'Remove this category box (the notes stay)';
   x.addEventListener('click', (e) => { e.stopPropagation(); snapshot(); S.frames = S.frames.filter((g) => g.id !== f.id); render(); save(); refreshInsights(); });
   el.appendChild(x);
   // rename
@@ -364,38 +368,52 @@ function membersOf(f) {
 }
 // When the board is laid out by concept, a note sits in one box but may have other
 // concepts too: a thread runs from the note to each other concept's box.
-const threadColour = (name) => { let h = 0; for (const c of name.toLowerCase()) h = (h * 31 + c.charCodeAt(0)) % 360; return `hsl(${h} 65% 45%)`; };
+// a distinct colour per concept, from a palette picked to stay apart from each other
+const PALETTE = ['#e63946', '#1d70a2', '#f4a020', '#6a4c93', '#2a9d8f', '#d81159', '#8f5e15', '#43aa8b', '#c77dff', '#577590', '#ff7f51', '#3a86ff'];
+const hueOf = new Map();
+function threadColour(name) {
+  const k = name.toLowerCase();
+  if (!hueOf.has(k)) {
+    // concepts on the board get palette colours in board order; others hash into it
+    const order = S.frames.filter((f) => f.hub && !f.loose).map((f) => f.name.toLowerCase());
+    const at = order.indexOf(k);
+    let h = 0; for (const c of k) h = (h * 31 + c.charCodeAt(0)) % 997;
+    return PALETTE[(at >= 0 ? at : h) % PALETTE.length];
+  }
+  return hueOf.get(k);
+}
 function drawThreads() {
-  if (!S.frames.length) return;
+  if (!S.frames.some((f) => f.hub)) return;
   const NS = 'http://www.w3.org/2000/svg';
-  const byName = new Map(S.frames.filter((f) => !f.loose).map((f) => [f.name.toLowerCase(), f]));
+  const byName = new Map(S.frames.filter((f) => f.hub && !f.loose).map((f) => [f.name.toLowerCase(), f]));
+  const g = document.createElementNS(NS, 'g');
   for (const n of S.notes) {
     if (!n.tags?.length || n.kind === 'idea') continue;
-    const p = centre(n);
-    const home = S.frames.find((f) => p.x > f.x && p.x < f.x + f.w && p.y > f.y && p.y < f.y + f.h);
+    const p = pinOf(n), home = homeHub(n);
     for (const t of n.tags) {
       const f = byName.get(t.toLowerCase());
-      if (!f || f === home) continue;
-      // to a knot just under the box's name, so every thread for a concept meets there
-      const q = { x: f.x + 18, y: f.y + 14 };
-      const d = Math.hypot(q.x - p.x, q.y - p.y);
-      if (d < 1) continue;
-      // a little slack, like string
-      const mx = (p.x + q.x) / 2, my = (p.y + q.y) / 2 + Math.min(80, d * 0.15);
+      if (!f || f === home) continue; // its pin colour already says where it lives
+      const q = { x: f.x + 22, y: f.y + 6 }; // the pin on the concept's label
+      const dx = q.x - p.x, d = Math.hypot(dx, q.y - p.y);
+      if (d < 4) continue;
+      // string pinned at both ends sags under its own weight: more for longer runs
+      const sag = Math.min(170, 24 + d * 0.2);
+      const low = Math.max(p.y, q.y) + sag * 0.6;
       const path = document.createElementNS(NS, 'path');
-      path.setAttribute('d', `M${p.x},${p.y} Q${mx},${my} ${q.x},${q.y}`);
+      path.setAttribute('d', `M${p.x},${p.y} C${p.x + dx * 0.2},${low} ${q.x - dx * 0.2},${low} ${q.x},${q.y}`);
       path.setAttribute('class', 'thread' + (highlight && !highlight.ids.has(n.id) ? ' dim' : ''));
       path.style.stroke = threadColour(f.name);
-      const knot = document.createElementNS(NS, 'circle');
-      knot.setAttribute('cx', q.x); knot.setAttribute('cy', q.y); knot.setAttribute('r', 5);
-      knot.setAttribute('class', 'knot' + (highlight && !highlight.ids.has(n.id) ? ' dim' : ''));
-      knot.style.fill = threadColour(f.name);
-      const tip = document.createElementNS(NS, 'title');
-      tip.textContent = `${n.text || 'Note'} → also ${f.name}`;
-      path.appendChild(tip);
-      linksEl.append(path, knot);
+      g.appendChild(path);
     }
   }
+  linksEl.appendChild(g);
+}
+// where a note's pin is: top middle
+const pinOf = (n) => ({ x: n.x + NOTE / 2, y: n.y + 9 });
+// the concept a note lives under (for its pin colour)
+function homeHub(n) {
+  const c = centre(n);
+  return S.frames.find((f) => f.hub && !f.loose && c.x > f.x && c.x < f.x + f.w && c.y > f.y && c.y < f.y + f.h);
 }
 function drawLinks() {
   linksEl.replaceChildren();
@@ -801,20 +819,49 @@ function sortIntoCategories(groups = null, quiet = false, silent = false) {
     const ids = g.notes.slice();
     // combined ideas made from this category sit at its front
     for (const c of ideaCards) if (c.sources?.some((s) => ids.includes(s)) && !frames.some((f) => f._ids.includes(c.id))) ids.unshift(c.id);
-    const cols = Math.max(1, Math.min(5, Math.ceil(Math.sqrt(ids.length * 1.4))));
+    // concept hubs (an evidence board): a pinned label with its notes under it, and
+    // more room between hubs so threads can hang
+    const hub = !!g.hub, head = hub ? 70 : GAP + 16, gx = hub ? GAP * 2.2 : GAP;
+    const cols = Math.max(1, Math.min(hub ? 3 : 5, Math.ceil(Math.sqrt(ids.length * 1.4))));
     const rows = Math.ceil(ids.length / cols);
-    const w = ids.length ? cols * (NOTE + GAP) + GAP : 190, h = ids.length ? rows * (NOTE + GAP) + GAP + 16 : 64; // empty boxes are small thread targets
-    if (x > 0 && x + w > maxW) { x = 0; y += rowH + 70; rowH = 0; }
-    const f = { id: uid(), name: g.name, x, y, w, h, _ids: ids, loose: !!g.loose, ...(g.board ? { board: g.board } : {}) };
+    const w = ids.length ? cols * (NOTE + gx) - gx + (hub ? 0 : 2 * GAP) : (hub ? 200 : 190);
+    const h = ids.length ? head + rows * (NOTE + gx) - gx + (hub ? 0 : GAP) : 64; // empty ones are small thread targets
+    if (x > 0 && x + w > maxW) { x = 0; y += rowH + (hub ? 150 : 70); rowH = 0; }
+    const f = { id: uid(), name: g.name, x, y, w, h, _ids: ids, loose: !!g.loose, ...(hub ? { hub: true } : {}), ...(g.board ? { board: g.board } : {}) };
     ids.forEach((id, i) => {
       const n = S.notes.find((q) => q.id === id);
       if (!n) return;
-      n.x = x + GAP + (i % cols) * (NOTE + GAP);
-      n.y = y + GAP + 16 + Math.floor(i / cols) * (NOTE + GAP);
+      n.x = x + (hub ? 0 : GAP) + (i % cols) * (NOTE + gx);
+      n.y = y + head + Math.floor(i / cols) * (NOTE + gx);
     });
     frames.push(f);
-    x += w + 50;
+    x += w + (hub ? 140 : 50);
     rowH = Math.max(rowH, h);
+  }
+  // Evidence board: concepts no note lives under go in a band across the top, each
+  // above the notes tied to it, so their threads hang down to them.
+  const empty = frames.filter((f) => f.hub && !f._ids.length);
+  if (empty.length) {
+    const rest = frames.filter((f) => !empty.includes(f));
+    const top = 200;
+    for (const f of rest) {
+      for (const id of f._ids) { const n = S.notes.find((q) => q.id === id); if (n) n.y += top; }
+      f.y += top;
+    }
+    // reflow the rest without gaps left by the moved-out empty ones
+    let cx = 0, cy = top, rh = 0;
+    for (const f of rest) {
+      if (cx > 0 && cx + f.w > maxW) { cx = 0; cy += rh + 150; rh = 0; }
+      const dx = cx - f.x, dy = cy - f.y;
+      for (const id of f._ids) { const n = S.notes.find((q) => q.id === id); if (n) { n.x += dx; n.y += dy; } }
+      f.x = cx; f.y = cy; cx += f.w + 140; rh = Math.max(rh, f.h);
+    }
+    const want = empty.map((f) => {
+      const ns = S.notes.filter((n) => (n.tags || []).some((t) => t.toLowerCase() === f.name.toLowerCase()));
+      return [f, ns.length ? ns.reduce((a, n) => a + n.x + NOTE / 2, 0) / ns.length - 100 : 0];
+    }).sort((a, b) => a[1] - b[1]);
+    let edge = -Infinity;
+    for (const [f, x0] of want) { f.x = Math.max(x0, edge); f.y = 0; edge = f.x + f.w + 30; }
   }
   // anything left (an idea card whose sources were deleted) goes underneath
   const placed = new Set(frames.flatMap((f) => f._ids));

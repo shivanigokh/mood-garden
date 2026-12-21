@@ -62,7 +62,7 @@ export function overlaps(notes) {
 // by two or more notes gets a box, even if no note lives in it.
 export function groups(notes) {
   const used = inUse(notes).filter((c) => c.notes.length >= 2);
-  const boxes = new Map(used.map((c) => [c.name.toLowerCase(), { name: c.name, notes: [] }]));
+  const boxes = new Map(used.map((c) => [c.name.toLowerCase(), { name: c.name, notes: [], hub: true }]));
   const none = [];
   for (const n of notes) {
     const home = (n.tags || []).map((t) => boxes.get(t.toLowerCase())).find(Boolean);
@@ -71,6 +71,6 @@ export function groups(notes) {
   }
   // fullest boxes first, empty ones (thread targets only) at the end
   const gs = [...boxes.values()].sort((a, b) => b.notes.length - a.notes.length);
-  if (none.length) gs.push({ name: 'No shared concept yet', notes: none, loose: true });
+  if (none.length) gs.push({ name: 'No shared concept yet', notes: none, loose: true, hub: true });
   return gs;
 }
