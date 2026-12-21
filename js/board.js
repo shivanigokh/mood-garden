@@ -2,8 +2,9 @@
 // Scan notes with the camera, move them around, then let the logic in ideas.js sort
 // them into categories, triangulate the themes several people agree on, and combine
 // duplicates and whole categories into single ideas. Saved in this browser only.
-import * as Scan from './scan.js?v=6';
+import * as Scan from './scan.js?v=8';
 import * as Ideas from './ideas.js?v=2';
+import * as Cloud from './cloud.js?v=1';
 
 const $ = (id) => document.getElementById(id);
 const NOTE = 180, GAP = 24;
@@ -785,9 +786,9 @@ function capture() {
     S.notes.push(note);
     render(); save();
     pending++;
-    queue = queue.then(async () => {
+    const job = async () => {
       try {
-        const r = await Scan.read(c);
+        const r = await readOne(c);
         const n = S.notes.find((x) => x.id === note.id);
         if (n && !n.text) { n.text = r.text; n.lowConf = !!r.text && r.confidence < 55; }
         cap.textContent = r.text || (r.blank ? 'blank' : 'couldn’t read');
@@ -797,11 +798,68 @@ function capture() {
       }
       pending--;
       render(); save(); refreshInsights();
-    });
+    };
+    // Claude reads notes side by side; the built-in reader takes them one at a time
+    if (Cloud.enabled()) job();
+    else queue = queue.then(job);
   });
   if (added) toast(`Added ${added} note${added > 1 ? 's' : ''}` + (dupes ? ` (${dupes} already on the board)` : ''));
   else if (dupes) toast('Those are already on the board');
 }
+// read one note: with Claude when a key is set, falling back to the built-in reader
+let cloudWarned = false;
+async function readOne(c) {
+  if (Cloud.enabled()) {
+    try { return await Cloud.readNote(c); } catch (e) {
+      console.warn(e);
+      if (!cloudWarned) { cloudWarned = true; toast(e?.status === 401 ? 'Your API key was not accepted. Using the built-in reader.' : 'Claude couldn’t be reached. Using the built-in reader.'); }
+    }
+  }
+  const r = await Scan.read(c);
+  // very unsure readings are usually a drawing or scribble: better blank than gibberish
+  if (r.text && r.confidence < 48) return { text: '', confidence: r.confidence };
+  return r;
+}
+
+// handwriting reader settings
+function showReaderLine() {
+  const el = $('reader-line');
+  el.replaceChildren();
+  el.append(Cloud.enabled() ? 'Reading with Claude. ' : 'Reading on this device. ');
+  const b = document.createElement('button');
+  b.textContent = Cloud.enabled() ? 'Change' : 'Read handwriting with Claude';
+  b.addEventListener('click', openReader);
+  el.append(b);
+}
+function openReader() {
+  $('more-menu').hidden = true;
+  $('reader-key').value = Cloud.getKey();
+  $('reader-status').textContent = Cloud.enabled() ? 'Claude is reading your notes.' : 'Currently using the built-in reader.';
+  $('reader-off').hidden = !Cloud.enabled();
+  $('reader').hidden = false;
+  $('reader-key').focus();
+}
+$('btn-reader').addEventListener('click', openReader);
+$('reader-cancel').addEventListener('click', () => { $('reader').hidden = true; });
+$('reader-off').addEventListener('click', () => { Cloud.setKey(''); $('reader').hidden = true; showReaderLine(); toast('Using the built-in reader'); });
+$('reader-save').addEventListener('click', async () => {
+  const k = $('reader-key').value.trim();
+  if (!k) return;
+  $('reader-status').textContent = 'Checking the key…';
+  try {
+    await Cloud.test(k);
+  } catch (e) {
+    $('reader-status').textContent = e?.status === 401 ? 'That key was not accepted.' : 'Couldn’t check the key: ' + (e?.message || 'network error');
+    return;
+  }
+  Cloud.setKey(k);
+  cloudWarned = false;
+  $('reader').hidden = true;
+  showReaderLine();
+  toast('Claude will read your notes');
+});
+showReaderLine();
+
 function flash() {
   const cam = $('scanner').querySelector('.cam');
   cam.animate([{ boxShadow: 'inset 0 0 0 999px rgba(255,255,255,0.6)' }, { boxShadow: 'inset 0 0 0 999px rgba(255,255,255,0)' }], { duration: 300 });

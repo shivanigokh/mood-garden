@@ -39,9 +39,9 @@ function rgb2hsv(r, g, b) {
 // Find post-it shaped blobs of bright, coloured paper.
 // data: RGBA of a small frame (w x h). Returns rects in that frame's pixels:
 // { cx, cy, a, b, angle, colour, fill } where a/b are the half widths along the note's axes.
-export function detect(data, w, h) {
+export function detect(data, w, h, why) {
   const n = w * h;
-  const m = new Uint8Array(n), hue = new Float32Array(n);
+  const m = new Uint8Array(n), hue = new Float32Array(n), rawHue = new Float32Array(n);
   // grey-world white balance: warm room light makes walls and skin look tinted,
   // so judge colours against the frame's average instead of pure white
   let mr = 0, mg = 0, mb = 0;
@@ -53,14 +53,27 @@ export function detect(data, w, h) {
     const r = Math.min(255, data[i * 4] * gr), g = Math.min(255, data[i * 4 + 1] * gg), b = Math.min(255, data[i * 4 + 2] * gb);
     const [hh, s, v] = rgb2hsv(r, g, b);
     hue[i] = hh;
+    rawHue[i] = rgb2hsv(data[i * 4], data[i * 4 + 1], data[i * 4 + 2])[0]; // for naming the colour
     // coloured paper is bright and clearly tinted; walls are greyer
-    let tinted = s > 0.2 && v > 0.45 && Math.max(r, g, b) - Math.min(r, g, b) > 30;
+    const chroma = Math.max(r, g, b) - Math.min(r, g, b);
+    let tinted = s > 0.2 && v > 0.45 && chroma > 30;
+    // pale pink, lilac and blue notes are only faintly tinted, but bright and cool-hued
+    if (!tinted && s > 0.1 && v > 0.78 && chroma > 20 && hh > 170 && hh < 335) {
+      // only if the camera's own colour agrees: a warm wall can look cool after balancing
+      const [rh, rs] = rgb2hsv(data[i * 4], data[i * 4 + 1], data[i * 4 + 2]);
+      if (rh > 170 && rh < 335 && rs > 0.1) tinted = true;
+    }
     // skin and warm wood: orange-ish but dull (orange notes are far more saturated)
     if (tinted && hh >= 0 && hh < 48 && s < 0.5) tinted = false;
+    // beige walls and ceilings in shade: dull yellowish and not bright (pale yellow notes are bright)
+    if (tinted && hh < 75 && s < 0.4 && v < 0.85) tinted = false;
     m[i] = tinted ? 1 : 0;
   }
   // close small gaps (handwriting on the note breaks the colour up): dilate then erode
-  const dil = morph(m, w, h, 2, true), mask = morph(dil, w, h, 2, false);
+  const dil = morph(m, w, h, 2, true), closed = morph(dil, w, h, 2, false);
+  // then open: cut thin bridges to coloured things nearby (a wall panel, a sleeve)
+  const ero = morph(closed, w, h, 3, false), mask = morph(ero, w, h, 3, true);
+  if (why) why.mask = mask;
   // connected blobs
   const lab = new Int32Array(n), stack = new Int32Array(n);
   const out = [];
@@ -77,7 +90,7 @@ export function detect(data, w, h) {
       const p = stack[--sp];
       const x = p % w, y = (p / w) | 0;
       area++; sx += x; sy += y; sxx += x * x; syy += y * y; sxy += x * y;
-      if (m[p]) { const a = (hue[p] * Math.PI) / 180; hx += Math.cos(a); hy += Math.sin(a); }
+      if (m[p]) { const a = (rawHue[p] * Math.PI) / 180; hx += Math.cos(a); hy += Math.sin(a); }
       if ((area & 3) === 0) pts.push(p);
       if (x === 0 || y === 0 || x === w - 1 || y === h - 1 || !mask[p - 1] || !mask[p + 1] || !mask[p - w] || !mask[p + w]) edge.push(x + 0.5, y + 0.5);
       if (x > 0 && mask[p - 1] && !lab[p - 1]) { lab[p - 1] = cur; stack[sp++] = p - 1; }
@@ -86,6 +99,7 @@ export function detect(data, w, h) {
       if (y < h - 1 && mask[p + w] && !lab[p + w]) { lab[p + w] = cur; stack[sp++] = p + w; }
     }
     if (area < minA || area > maxA) continue;
+    const note = (r) => why && why.push(r);
     const cx = sx / area, cy = sy / area;
     const cxx = sxx / area - cx * cx, cyy = syy / area - cy * cy, cxy = sxy / area - cx * cy;
     let ang = 0.5 * Math.atan2(2 * cxy, cxx - cyy);
@@ -101,14 +115,14 @@ export function detect(data, w, h) {
     const a = (u1 - u0) / 2 + 0.5, b = (v1 - v0) / 2 + 0.5;
     const fill = area / (4 * a * b);
     const aspect = Math.max(a, b) / Math.max(1, Math.min(a, b));
-    if (aspect > 2.4) continue;
+    if (aspect > 2.4) { note(['aspect', area, aspect]); continue; }
     // The outline (convex hull) of a note is a near-perfect rectangle even when fingers
     // cover bits of it; a hand or face has a rounded outline.
     const hull = convexHull(edge);
     const hullA = polyArea(hull);
-    if (hullA / (4 * a * b) < 0.86 || area / hullA < 0.62) continue;
+    if (hullA / (4 * a * b) < 0.83 || area / hullA < 0.62) { note(['shape', area, +(hullA / (4 * a * b)).toFixed(2), +(area / hullA).toFixed(2)]); continue; }
     // touching the frame edge: probably cut off
-    if (cx - Math.max(a, b) < 1 || cy - Math.max(a, b) < 1 || cx + Math.max(a, b) > w - 2 || cy + Math.max(a, b) > h - 2) continue;
+    if (cx - Math.max(a, b) < 1 || cy - Math.max(a, b) < 1 || cx + Math.max(a, b) > w - 2 || cy + Math.max(a, b) > h - 2) { note(['edge', area]); continue; }
     let hh = (Math.atan2(hy, hx) * 180) / Math.PI;
     if (hh < 0) hh += 360;
     // middle of the note gives the paper colour
@@ -436,6 +450,8 @@ export function clean(canvas) {
     if (mx > 1.15 && mn[i] < 0.97) other[i] = 1;
     else if (skin && rr > 0.92) other[i] = 1;
   }
+  // keep only sizeable "other" areas: tiny specks are halos round pen strokes, not fingers
+  dropSmall(other, W, H, n * 0.004);
   // ink threshold from this note's own histogram (Otsu), within sensible bounds
   const hist = new Float64Array(100);
   for (let i = 0; i < n; i++) if (!other[i]) hist[Math.min(99, Math.max(0, (mn[i] * 80) | 0))]++;
@@ -454,20 +470,24 @@ export function clean(canvas) {
   const dark = new Uint8Array(n);
   for (let i = 0; i < n; i++) dark[i] = !other[i] && mn[i] < thr ? 1 : 0;
   clearEdgeSolids(dark, other, W, H);
-  // keep only sizeable "other" areas: tiny specks are halos round pen strokes, not fingers
-  dropSmall(other, W, H, n * 0.004);
+  // fainter marks hugging the rim (torn edges, the shadow under the paper) go too
+  const a1e = Math.max(thr, 0.8) + 0.08;
+  const faint = new Uint8Array(n);
+  for (let i = 0; i < n; i++) faint[i] = !other[i] && mn[i] < a1e - 0.04 ? 1 : 0;
+  clearEdgeSolids(faint, other, W, H, true);
   // grow the "other" areas a little to take their soft edges and shadows with them
   const grown = growMask(other, W, H, Math.max(2, Math.round(W / 120)));
   // paint the scan
   const top = Math.max(pr, pg, pb), lift = 248 / Math.max(1, top);
   const P = [Math.min(255, pr * lift), Math.min(255, pg * lift), Math.min(255, pb * lift)];
   const out = g0.createImageData(W, H), od = out.data;
-  const a0 = thr - 0.16, a1 = thr + 0.04;
+  // soft ramp: thin, faint pen lines stay visible as lighter strokes instead of breaking up
+  const a0 = Math.min(thr, 0.62) - 0.22, a1 = Math.max(thr, 0.8) + 0.08;
   for (let i = 0; i < n; i++) {
     const o = i * 4;
     if (grown[i]) { od[o] = P[0]; od[o + 1] = P[1]; od[o + 2] = P[2]; od[o + 3] = 255; continue; }
     let k = (mn[i] - a0) / (a1 - a0);
-    k = k < 0 ? 0 : k > 1 ? 1 : k * k * (3 - 2 * k);
+    k = k < 0 ? 0 : k > 1 ? 1 : Math.pow(k, 1.6); // darken the middle tones
     // ink keeps its own hue, just darker and stronger
     for (let ch = 0; ch < 3; ch++) od[o + ch] = d[o + ch] * 0.45 * (1 - k) + P[ch] * k;
     od[o + 3] = 255;
@@ -478,21 +498,27 @@ export function clean(canvas) {
   return c;
 }
 // dark blobs that reach the edge and are thick (not pen strokes) join "other"
-function clearEdgeSolids(dark, other, W, H) {
+function clearEdgeSolids(dark, other, W, H, rimOnly = false) {
   const n = W * H, lab = new Uint8Array(n), stack = new Int32Array(n);
   const R = Math.max(3, Math.round(W * 0.014)), ii = new Int32Array((W + 1) * (H + 1));
   for (let y = 0; y < H; y++) { let row = 0; for (let x = 0; x < W; x++) { row += dark[y * W + x]; ii[(y + 1) * (W + 1) + x + 1] = ii[y * (W + 1) + x + 1] + row; } }
   const full = (2 * R + 1) * (2 * R + 1);
   const thick = (x, y) => x >= R && y >= R && x < W - R && y < H - R &&
     ii[(y + R + 1) * (W + 1) + x + R + 1] - ii[(y - R) * (W + 1) + x + R + 1] - ii[(y + R + 1) * (W + 1) + x - R] + ii[(y - R) * (W + 1) + x - R] >= full * 0.93; // nearly all dark: noise leaves a few holes
+  // the thick parts themselves, grown back out to their edges: a finger touching a
+  // drawn line takes only itself away, not the line
+  const coreMask = new Uint8Array(n);
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) if (dark[y * W + x] && thick(x, y)) coreMask[y * W + x] = 1;
+  const near = growMask(coreMask, W, H, R + 1);
   for (let s0 = 0; s0 < n; s0++) {
     if (!dark[s0] || lab[s0]) continue;
-    let sp = 0, core = 0, touches = false;
+    let sp = 0, core = 0, touches = false, x0 = W, x1 = 0, y0 = H, y1 = 0;
     const pix = [];
     stack[sp++] = s0; lab[s0] = 1;
     while (sp) {
       const p = stack[--sp], x = p % W, y = (p / W) | 0;
       pix.push(p);
+      if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
       if (x <= 1 || y <= 1 || x >= W - 2 || y >= H - 2) touches = true;
       if ((pix.length & 1) && thick(x, y)) core++;
       if (x > 0 && dark[p - 1] && !lab[p - 1]) { lab[p - 1] = 1; stack[sp++] = p - 1; }
@@ -500,7 +526,14 @@ function clearEdgeSolids(dark, other, W, H) {
       if (y > 0 && dark[p - W] && !lab[p - W]) { lab[p - W] = 1; stack[sp++] = p - W; }
       if (y < H - 1 && dark[p + W] && !lab[p + W]) { lab[p + W] = 1; stack[sp++] = p + W; }
     }
-    if (touches && core > 8) for (const p of pix) other[p] = 1;
+    // a strip along the edge (torn paper, a shadow, background) is not writing either
+    const strip = (x1 - x0 > W * 0.25 && y1 - y0 < H * 0.09) || (y1 - y0 > H * 0.25 && x1 - x0 < W * 0.09);
+    // or anything that stays inside the outer rim: a torn edge, the shadow under the paper
+    const bw = W * 0.07, bh = H * 0.07;
+    const rim = y1 < bh || y0 > H - bh || x1 < bw || x0 > W - bw;
+    if (!touches) continue;
+    if (strip || rim) for (const p of pix) other[p] = 1;
+    else if (!rimOnly && core > 8) for (const p of pix) if (near[p]) other[p] = 1;
   }
 }
 function dropSmall(m, W, H, minA) {

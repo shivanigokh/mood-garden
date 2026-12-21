@@ -6,8 +6,10 @@ helps you make sense of them: it sorts notes into categories, spots ideas that
 several people raised independently, and combines notes that belong together.
 
 Everything runs in your browser. The camera feed, the note photos and the board
-never leave your device, and nothing is recorded or uploaded. The board is saved
-in your browser's local storage.
+stay on your device, and nothing is recorded. The board is saved in your
+browser's local storage. The one exception is the optional Claude handwriting
+reader (below): when you switch it on, each note's cleaned-up scan is sent from
+your browser to Anthropic's API to be read.
 
 ## Using it
 
@@ -40,6 +42,16 @@ in your browser's local storage.
 - Leave a small gap between notes, and keep hands out of the shot.
 - Even light without glare works best.
 
+## Reading handwriting with Claude (optional)
+
+The built-in reader works offline but struggles with handwriting and drawings.
+For much better reading, open **… → Handwriting reader**, paste an Anthropic API
+key (from platform.claude.com) and save. Claude then reads each note, and
+describes drawings in a few words. The key is kept only in your browser, the
+scan of each note is sent straight from your browser to Anthropic, and usage is
+billed to your API account. Remove the key in the same place to go back to the
+built-in reader.
+
 ## Limits
 
 Reading handwriting is hard, and the text the board reads will sometimes be
@@ -56,9 +68,12 @@ answer. Rename, drag and merge freely.
 - `js/board.js`: the board, scanner and insights panel.
 - `js/scan.js`: post-it detection, cropping and text reading.
 - `js/ideas.js`: categorising, triangulating and combining ideas.
+- `js/cloud.js`: the optional Claude handwriting reader.
 - `vendor/tesseract/`: [Tesseract.js](https://github.com/naptha/tesseract.js)
   7.0.0 and its English model, bundled so text reading works offline. Apache 2.0
   licensed; see the licence files in that folder.
+- `vendor/anthropic/`: the Anthropic TypeScript SDK 1.23.0, bundled for the
+  browser (MIT licensed; see its licence file).
 
 ## Licence
 
