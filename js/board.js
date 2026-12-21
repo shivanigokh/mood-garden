@@ -1,0 +1,876 @@
+// IDEA WALL: a whiteboard for paper post-its.
+// Scan notes with the camera, move them around, then let the logic in ideas.js sort
+// them into categories, triangulate the themes several people agree on, and combine
+// duplicates and whole categories into single ideas. Saved in this browser only.
+import * as Scan from './scan.js?v=2';
+import * as Ideas from './ideas.js?v=2';
+
+const $ = (id) => document.getElementById(id);
+const NOTE = 180, GAP = 24;
+const KEY = 'idea-wall-v1';
+const board = $('board'), world = $('world'), notesEl = $('notes'), framesEl = $('frames'), linksEl = $('links');
+
+// ---------------------------------------------------------------------------------------
+// state
+let S = { notes: [], frames: [], view: { x: 40, y: 40, z: 1 }, sessions: 0 };
+const undoStack = [];
+let selected = new Set();
+let highlight = null; // { ids, links: [[a, b]] }
+
+const uid = () => Math.random().toString(36).slice(2, 10);
+function load() {
+  try {
+    const raw = localStorage.getItem(KEY);
+    if (raw) S = Object.assign(S, JSON.parse(raw));
+  } catch (e) { /* private window: start empty */ }
+}
+let saveT = 0;
+function save() {
+  clearTimeout(saveT);
+  saveT = setTimeout(() => {
+    try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) { toast('This browser is out of space for the board. Download it from ⋯ to keep it.'); }
+  }, 250);
+}
+function snapshot() {
+  undoStack.push(JSON.stringify({ notes: S.notes, frames: S.frames }));
+  if (undoStack.length > 40) undoStack.shift();
+}
+function undo() {
+  const s = undoStack.pop();
+  if (!s) return toast('Nothing to undo');
+  Object.assign(S, JSON.parse(s));
+  selected.clear();
+  render();
+  save();
+  refreshInsights();
+}
+
+// ---------------------------------------------------------------------------------------
+// view: pan and zoom
+function applyView() {
+  const { x, y, z } = S.view;
+  world.style.transform = `translate(${x}px, ${y}px) scale(${z})`;
+  board.style.backgroundPosition = `${x}px ${y}px`;
+  board.style.backgroundSize = `${24 * z}px ${24 * z}px`;
+}
+function toWorld(cx, cy) {
+  const r = board.getBoundingClientRect();
+  return { x: (cx - r.left - S.view.x) / S.view.z, y: (cy - r.top - S.view.y) / S.view.z };
+}
+function zoomAt(cx, cy, f) {
+  const r = board.getBoundingClientRect();
+  const z = Math.min(2.5, Math.max(0.2, S.view.z * f));
+  const k = z / S.view.z;
+  S.view.x = cx - r.left - (cx - r.left - S.view.x) * k;
+  S.view.y = cy - r.top - (cy - r.top - S.view.y) * k;
+  S.view.z = z;
+  applyView();
+  save();
+}
+function bounds(list = S.notes) {
+  if (!list.length) return null;
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (const n of list) { x0 = Math.min(x0, n.x); y0 = Math.min(y0, n.y); x1 = Math.max(x1, n.x + NOTE); y1 = Math.max(y1, n.y + NOTE); }
+  for (const f of S.frames) { x0 = Math.min(x0, f.x); y0 = Math.min(y0, f.y - 20); x1 = Math.max(x1, f.x + f.w); y1 = Math.max(y1, f.y + f.h); }
+  return { x0, y0, x1, y1 };
+}
+function fit() {
+  const b = bounds();
+  const r = board.getBoundingClientRect();
+  const panelW = $('insights').hidden ? 0 : $('insights').offsetWidth;
+  if (!b) { S.view = { x: 40, y: 40, z: 1 }; applyView(); return; }
+  const W = r.width - panelW - 60, H = r.height - 60;
+  const z = Math.min(1.2, Math.max(0.2, Math.min(W / (b.x1 - b.x0), H / (b.y1 - b.y0))));
+  S.view = { z, x: 30 + (W - (b.x1 - b.x0) * z) / 2 - b.x0 * z, y: 30 + (H - (b.y1 - b.y0) * z) / 2 - b.y0 * z };
+  applyView();
+  save();
+}
+
+// ---------------------------------------------------------------------------------------
+// drawing
+function render() {
+  $('empty').hidden = S.notes.length > 0;
+  // frames
+  framesEl.replaceChildren(...S.frames.map(frameEl));
+  // notes (reuse elements so moves animate)
+  const have = new Map([...notesEl.children].map((el) => [el.dataset.id, el]));
+  for (const n of S.notes) {
+    let el = have.get(n.id);
+    if (!el) { el = document.createElement('div'); el.className = 'note'; el.dataset.id = n.id; notesEl.appendChild(el); }
+    have.delete(n.id);
+    fillNote(el, n);
+  }
+  for (const el of have.values()) el.remove();
+  drawLinks();
+}
+function fillNote(el, n) {
+  const key = [n.text, n.img ? 1 : 0, n.color, n.kind, n.lowConf].join('|');
+  if (el._key !== key) {
+    el._key = key;
+    el.className = 'note' + (n.img ? ' has-photo' : '') + (n.kind === 'idea' ? ' idea' : '');
+    el.style.background = Scan.COLOURS[n.color] || Scan.COLOURS.yellow;
+    el.replaceChildren();
+    if (n.kind === 'idea') {
+      const k = document.createElement('div');
+      k.className = 'kicker';
+      k.textContent = `Combined idea · ${n.sources?.length || 0} notes`;
+      el.appendChild(k);
+    }
+    if (n.img) {
+      const p = document.createElement('div');
+      p.className = 'photo';
+      p.style.backgroundImage = `url(${n.img})`;
+      el.appendChild(p);
+    }
+    const t = document.createElement('div');
+    t.className = 'text' + (n.text ? '' : ' empty-text');
+    t.textContent = n.text || (n.img ? 'Double-click to type what it says' : 'Empty note');
+    el.appendChild(t);
+    if (n.lowConf && n.text) {
+      const b = document.createElement('div');
+      b.className = 'badge';
+      b.textContent = 'check text';
+      b.title = 'The camera wasn’t sure it read this right. Double-click to fix.';
+      el.appendChild(b);
+    }
+  }
+  el.style.transform = `translate(${n.x}px, ${n.y}px) rotate(${n.tilt || 0}deg)`;
+  el.classList.toggle('selected', selected.has(n.id));
+  el.classList.toggle('dim', !!highlight && !highlight.ids.has(n.id));
+  el.classList.toggle('lit', !!highlight && highlight.ids.has(n.id));
+}
+function frameEl(f) {
+  const el = document.createElement('div');
+  el.className = 'frame';
+  el.dataset.id = f.id;
+  Object.assign(el.style, { left: f.x + 'px', top: f.y + 'px', width: f.w + 'px', height: f.h + 'px' });
+  const t = document.createElement('div');
+  t.className = 'title';
+  t.textContent = f.name;
+  t.title = 'Drag to move this category. Double-click to rename.';
+  const c = document.createElement('span');
+  c.className = 'count';
+  c.textContent = String(membersOf(f).length);
+  t.appendChild(c);
+  el.appendChild(t);
+  const x = document.createElement('button');
+  x.className = 'x';
+  x.textContent = '×';
+  x.title = 'Remove this category box (the notes stay)';
+  x.addEventListener('click', (e) => { e.stopPropagation(); snapshot(); S.frames = S.frames.filter((g) => g.id !== f.id); render(); save(); refreshInsights(); });
+  el.appendChild(x);
+  // rename
+  t.addEventListener('dblclick', (e) => {
+    e.stopPropagation();
+    t.contentEditable = 'true';
+    t.textContent = f.name;
+    t.focus();
+    document.getSelection().selectAllChildren(t);
+  });
+  t.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); t.blur(); } });
+  t.addEventListener('blur', () => {
+    if (t.contentEditable !== 'true') return;
+    t.contentEditable = 'false';
+    const name = t.textContent.trim();
+    if (name && name !== f.name) { snapshot(); f.name = name; save(); refreshInsights(); }
+    render();
+  });
+  // drag the frame with its notes
+  t.addEventListener('pointerdown', (e) => {
+    if (t.contentEditable === 'true') return;
+    e.stopPropagation();
+    const start = toWorld(e.clientX, e.clientY), fx = f.x, fy = f.y;
+    const mem = membersOf(f).map((n) => [n, n.x, n.y]);
+    let moved = false;
+    const mv = (ev) => {
+      const p = toWorld(ev.clientX, ev.clientY);
+      const dx = p.x - start.x, dy = p.y - start.y;
+      if (!moved && Math.hypot(dx, dy) > 3) { moved = true; snapshot(); el.style.transition = 'none'; notesEl.classList.add('no-anim'); }
+      if (!moved) return;
+      f.x = fx + dx; f.y = fy + dy;
+      el.style.left = f.x + 'px'; el.style.top = f.y + 'px';
+      for (const [n, x0, y0] of mem) { n.x = x0 + dx; n.y = y0 + dy; const ne = notesEl.querySelector(`[data-id="${n.id}"]`); if (ne) { ne.style.transition = 'none'; ne.style.transform = `translate(${n.x}px, ${n.y}px) rotate(${n.tilt || 0}deg)`; } }
+    };
+    const up = () => {
+      window.removeEventListener('pointermove', mv);
+      window.removeEventListener('pointerup', up);
+      el.style.transition = '';
+      for (const ne of notesEl.children) ne.style.transition = '';
+      if (moved) { save(); drawLinks(); }
+    };
+    window.addEventListener('pointermove', mv);
+    window.addEventListener('pointerup', up);
+  });
+  return el;
+}
+const centre = (n) => ({ x: n.x + NOTE / 2, y: n.y + NOTE / 2 });
+function membersOf(f) {
+  return S.notes.filter((n) => { const c = centre(n); return c.x > f.x && c.x < f.x + f.w && c.y > f.y && c.y < f.y + f.h; });
+}
+function drawLinks() {
+  linksEl.replaceChildren();
+  if (!highlight?.links?.length) return;
+  for (const [a, b] of highlight.links) {
+    const A = S.notes.find((n) => n.id === a), B = S.notes.find((n) => n.id === b);
+    if (!A || !B) continue;
+    const l = document.createElementNS('http://www.w3.org/2000/svg', 'line');
+    const p = centre(A), q = centre(B);
+    l.setAttribute('x1', p.x); l.setAttribute('y1', p.y); l.setAttribute('x2', q.x); l.setAttribute('y2', q.y);
+    linksEl.appendChild(l);
+  }
+}
+function setHighlight(ids, links = null) {
+  highlight = ids ? { ids: new Set(ids), links: links || chain(ids) } : null;
+  for (const el of notesEl.children) {
+    el.classList.toggle('dim', !!highlight && !highlight.ids.has(el.dataset.id));
+    el.classList.toggle('lit', !!highlight && highlight.ids.has(el.dataset.id));
+  }
+  drawLinks();
+}
+// link notes in a light chain (nearest neighbour) so the theme reads as one thread
+function chain(ids) {
+  const ns = ids.map((id) => S.notes.find((n) => n.id === id)).filter(Boolean);
+  if (ns.length < 2) return [];
+  const left = ns.slice(1), out = [];
+  let cur = ns[0];
+  while (left.length) {
+    let bi = 0, bd = Infinity;
+    left.forEach((n, i) => { const d = Math.hypot(n.x - cur.x, n.y - cur.y); if (d < bd) { bd = d; bi = i; } });
+    const nx = left.splice(bi, 1)[0];
+    out.push([cur.id, nx.id]);
+    cur = nx;
+  }
+  return out;
+}
+
+// ---------------------------------------------------------------------------------------
+// pointer: pan the board, drag notes, select
+let pointers = new Map();
+board.addEventListener('pointerdown', (e) => {
+  if (e.button === 2 || e.target.closest('button, a, input, label, .empty')) return;
+  pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  const noteEl = e.target.closest('.note');
+  if (pointers.size === 2) return startPinch();
+  if (noteEl) return startNoteDrag(e, noteEl.dataset.id);
+  if (e.target.closest('.frame .title, .frame .x')) return;
+  // empty board: pan (and clear the selection on a click)
+  board.setPointerCapture(e.pointerId);
+  const sx = e.clientX, sy = e.clientY, vx = S.view.x, vy = S.view.y;
+  let moved = false;
+  board.classList.add('panning');
+  const mv = (ev) => {
+    if (pointers.size > 1) return;
+    if (Math.hypot(ev.clientX - sx, ev.clientY - sy) > 3) moved = true;
+    S.view.x = vx + ev.clientX - sx; S.view.y = vy + ev.clientY - sy;
+    applyView();
+  };
+  const up = () => {
+    board.removeEventListener('pointermove', mv);
+    board.removeEventListener('pointerup', up);
+    board.removeEventListener('pointercancel', up);
+    board.classList.remove('panning');
+    if (!moved) { selected.clear(); setHighlight(null); clearCardSelection(); render(); }
+    save();
+  };
+  board.addEventListener('pointermove', mv);
+  board.addEventListener('pointerup', up);
+  board.addEventListener('pointercancel', up);
+});
+const forget = (e) => pointers.delete(e.pointerId);
+window.addEventListener('pointerup', forget);
+window.addEventListener('pointercancel', forget);
+board.addEventListener('pointermove', (e) => { if (pointers.has(e.pointerId)) pointers.set(e.pointerId, { x: e.clientX, y: e.clientY }); });
+
+function startPinch() {
+  const [a, b] = [...pointers.values()];
+  let d0 = Math.hypot(a.x - b.x, a.y - b.y);
+  const mv = () => {
+    if (pointers.size < 2) return end();
+    const [p, q] = [...pointers.values()];
+    const d = Math.hypot(p.x - q.x, p.y - q.y);
+    zoomAt((p.x + q.x) / 2, (p.y + q.y) / 2, d / d0);
+    d0 = d;
+  };
+  const end = () => { board.removeEventListener('pointermove', mv); };
+  board.addEventListener('pointermove', mv);
+}
+
+function startNoteDrag(e, id) {
+  e.stopPropagation();
+  const n = S.notes.find((x) => x.id === id);
+  if (!n) return;
+  if (e.shiftKey || e.metaKey || e.ctrlKey) {
+    selected.has(id) ? selected.delete(id) : selected.add(id);
+    render();
+    return;
+  }
+  if (!selected.has(id)) { selected = new Set([id]); render(); }
+  const start = toWorld(e.clientX, e.clientY);
+  const group = S.notes.filter((x) => selected.has(x.id)).map((x) => [x, x.x, x.y]);
+  let moved = false;
+  const els = group.map(([x]) => notesEl.querySelector(`[data-id="${x.id}"]`));
+  const mv = (ev) => {
+    const p = toWorld(ev.clientX, ev.clientY);
+    const dx = p.x - start.x, dy = p.y - start.y;
+    if (!moved && Math.hypot(dx, dy) * S.view.z > 4) { moved = true; snapshot(); els.forEach((el) => el?.classList.add('dragging')); }
+    if (!moved) return;
+    group.forEach(([x, x0, y0], i) => { x.x = x0 + dx; x.y = y0 + dy; if (els[i]) els[i].style.transform = `translate(${x.x}px, ${x.y}px) rotate(${x.tilt || 0}deg)`; });
+    drawLinks();
+  };
+  const up = () => {
+    window.removeEventListener('pointermove', mv);
+    window.removeEventListener('pointerup', up);
+    els.forEach((el) => el?.classList.remove('dragging'));
+    if (moved) {
+      // bring dragged notes to the front
+      for (const el of els) if (el) notesEl.appendChild(el);
+      save();
+      render();
+      refreshInsights();
+    }
+  };
+  window.addEventListener('pointermove', mv);
+  window.addEventListener('pointerup', up);
+}
+
+board.addEventListener('wheel', (e) => {
+  e.preventDefault();
+  if (e.ctrlKey || e.metaKey) zoomAt(e.clientX, e.clientY, Math.exp(-e.deltaY * 0.01));
+  else { S.view.x -= e.deltaX; S.view.y -= e.deltaY; applyView(); save(); }
+}, { passive: false });
+
+board.addEventListener('dblclick', (e) => {
+  const el = e.target.closest('.note');
+  if (el) return openEditor(el.dataset.id);
+  if (e.target.closest('.frame .title')) return;
+  const p = toWorld(e.clientX, e.clientY);
+  openEditor(null, { x: p.x - NOTE / 2, y: p.y - NOTE / 2 });
+});
+
+window.addEventListener('keydown', (e) => {
+  if (e.target.closest('textarea, input, [contenteditable="true"]')) return;
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); undo(); }
+  else if ((e.key === 'Delete' || e.key === 'Backspace') && selected.size) {
+    snapshot();
+    S.notes = S.notes.filter((n) => !selected.has(n.id));
+    selected.clear();
+    render(); save(); refreshInsights();
+  } else if (e.key === 'Escape') { selected.clear(); setHighlight(null); render(); }
+});
+
+// ---------------------------------------------------------------------------------------
+// editor
+let editing = null;
+function openEditor(id, at = null) {
+  const n = id ? S.notes.find((x) => x.id === id) : null;
+  editing = { id, at, color: n?.color || 'yellow' };
+  $('ed-text').value = n?.text || '';
+  $('ed-img').hidden = !n?.img;
+  if (n?.img) $('ed-img').src = n.img;
+  $('ed-del').hidden = !n;
+  paintSwatches();
+  $('editor').hidden = false;
+  setTimeout(() => $('ed-text').focus(), 30);
+}
+function paintSwatches() {
+  $('ed-colours').replaceChildren(...Object.entries(Scan.COLOURS).map(([k, c]) => {
+    const b = document.createElement('button');
+    b.style.background = c;
+    b.title = k;
+    b.setAttribute('aria-label', k);
+    b.setAttribute('aria-pressed', String(editing.color === k));
+    b.addEventListener('click', () => { editing.color = k; paintSwatches(); });
+    return b;
+  }));
+}
+function closeEditor() { $('editor').hidden = true; editing = null; }
+$('ed-cancel').addEventListener('click', closeEditor);
+$('editor').addEventListener('pointerdown', (e) => { if (e.target === $('editor')) closeEditor(); });
+$('ed-text').addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) $('ed-save').click(); if (e.key === 'Escape') closeEditor(); });
+$('ed-save').addEventListener('click', () => {
+  const text = $('ed-text').value.trim();
+  snapshot();
+  if (editing.id) {
+    const n = S.notes.find((x) => x.id === editing.id);
+    if (n) { n.text = text; n.color = editing.color; n.lowConf = false; }
+  } else if (text) {
+    const at = editing.at || freeSpots(1)[0];
+    S.notes.push({ id: uid(), x: at.x, y: at.y, text, color: editing.color, session: 'typed', tilt: tilt() });
+  }
+  closeEditor();
+  render(); save(); refreshInsights();
+});
+$('ed-del').addEventListener('click', () => {
+  snapshot();
+  S.notes = S.notes.filter((n) => n.id !== editing.id);
+  closeEditor();
+  render(); save(); refreshInsights();
+});
+const tilt = () => Math.round((Math.random() - 0.5) * 6 * 10) / 10;
+
+// where to put new notes: rows beneath everything already on the board
+function freeSpots(k) {
+  const b = bounds();
+  const r = board.getBoundingClientRect();
+  const perRow = Math.max(3, Math.min(8, Math.floor((r.width / S.view.z - 80) / (NOTE + GAP))));
+  let x0, y0;
+  if (!b) { x0 = (40 - S.view.x) / S.view.z + 40; y0 = (40 - S.view.y) / S.view.z + 40; }
+  else { x0 = b.x0; y0 = b.y1 + GAP * 2; }
+  return Array.from({ length: k }, (_, i) => ({ x: x0 + (i % perRow) * (NOTE + GAP), y: y0 + Math.floor(i / perRow) * (NOTE + GAP) }));
+}
+
+// ---------------------------------------------------------------------------------------
+// categories on the board
+function sortIntoCategories(groups = null, quiet = false) {
+  if (S.notes.length < 2) return toast('Add a few notes first');
+  groups = groups || Ideas.categorise(S.notes.filter((n) => n.kind !== 'idea'));
+  if (!quiet) snapshot();
+  const ideaCards = S.notes.filter((n) => n.kind === 'idea');
+  // lay the categories out left to right, wrapping, each a box of notes
+  const r = board.getBoundingClientRect();
+  const maxW = Math.max(1400, (r.width / Math.max(0.35, S.view.z)) * 0.95);
+  let x = 0, y = 0, rowH = 0;
+  const frames = [];
+  for (const g of groups) {
+    const ids = g.notes.slice();
+    // combined ideas made from this category sit at its front
+    for (const c of ideaCards) if (c.sources?.some((s) => ids.includes(s)) && !frames.some((f) => f._ids.includes(c.id))) ids.unshift(c.id);
+    const cols = Math.max(1, Math.min(5, Math.ceil(Math.sqrt(ids.length * 1.4))));
+    const rows = Math.ceil(ids.length / cols);
+    const w = cols * (NOTE + GAP) + GAP, h = rows * (NOTE + GAP) + GAP + 16;
+    if (x > 0 && x + w > maxW) { x = 0; y += rowH + 70; rowH = 0; }
+    const f = { id: uid(), name: g.name, x, y, w, h, _ids: ids, loose: !!g.loose };
+    ids.forEach((id, i) => {
+      const n = S.notes.find((q) => q.id === id);
+      if (!n) return;
+      n.x = x + GAP + (i % cols) * (NOTE + GAP);
+      n.y = y + GAP + 16 + Math.floor(i / cols) * (NOTE + GAP);
+    });
+    frames.push(f);
+    x += w + 50;
+    rowH = Math.max(rowH, h);
+  }
+  // anything left (an idea card whose sources were deleted) goes underneath
+  const placed = new Set(frames.flatMap((f) => f._ids));
+  const rest = S.notes.filter((n) => !placed.has(n.id));
+  rest.forEach((n, i) => { n.x = (i % 6) * (NOTE + GAP); n.y = y + rowH + 90 + Math.floor(i / 6) * (NOTE + GAP); });
+  S.frames = frames.map(({ _ids, ...f }) => f);
+  selected.clear();
+  setHighlight(null);
+  render();
+  save();
+  if (quiet) return refreshInsights();
+  setTimeout(fit, 60);
+  refreshInsights();
+  toast(`Sorted into ${groups.filter((g) => !g.loose).length} categor${groups.filter((g) => !g.loose).length === 1 ? 'y' : 'ies'}. Drag notes between boxes to change them.`);
+}
+$('btn-sort').addEventListener('click', () => sortIntoCategories());
+
+// the categories as they stand on the board (your edits win), else computed
+function currentGroups() {
+  if (!S.frames.length) return Ideas.categorise(S.notes.filter((n) => n.kind !== 'idea'));
+  const used = new Set();
+  const gs = S.frames.map((f) => {
+    const ns = membersOf(f).filter((n) => n.kind !== 'idea');
+    ns.forEach((n) => used.add(n.id));
+    return { name: f.name, notes: ns.map((n) => n.id), frame: f.id, loose: !!f.loose, why: f.loose ? 'Notes that didn’t fit a category.' : 'Your category on the board.' };
+  }).filter((g) => g.notes.length);
+  const loose = S.notes.filter((n) => n.kind !== 'idea' && !used.has(n.id));
+  if (loose.length) gs.push({ name: 'Not in a category', notes: loose.map((n) => n.id), loose: true, why: 'Outside every box on the board.' });
+  return gs;
+}
+
+// ---------------------------------------------------------------------------------------
+// insights panel
+let tab = 'cats';
+let cardOn = null;
+$('btn-insights').addEventListener('click', () => toggleInsights());
+$('insights-close').addEventListener('click', () => toggleInsights(false));
+function toggleInsights(on = $('insights').hidden) {
+  $('insights').hidden = !on;
+  $('btn-insights').setAttribute('aria-pressed', String(on));
+  if (on) refreshInsights();
+  else { setHighlight(null); }
+}
+document.querySelectorAll('.tabs button').forEach((b) => b.addEventListener('click', () => {
+  tab = b.dataset.tab;
+  document.querySelectorAll('.tabs button').forEach((x) => x.setAttribute('aria-selected', String(x === b)));
+  setHighlight(null);
+  refreshInsights();
+}));
+function clearCardSelection() { cardOn = null; document.querySelectorAll('.card.on').forEach((c) => c.classList.remove('on')); }
+
+const textOf = (id) => S.notes.find((n) => n.id === id)?.text || '';
+function dots(ids) {
+  const span = document.createElement('span');
+  span.className = 'dots';
+  const cols = [...new Set(ids.map((id) => S.notes.find((n) => n.id === id)?.color).filter(Boolean))];
+  for (const c of cols) { const i = document.createElement('i'); i.style.background = Scan.COLOURS[c]; i.title = c; span.appendChild(i); }
+  return span;
+}
+function card({ title, pill, why, quote, ids, links, actions = [] }) {
+  const el = document.createElement('div');
+  el.className = 'card';
+  const t = document.createElement('div');
+  t.className = 't';
+  if (pill) { const p = document.createElement('span'); p.className = 'pill ' + pill[0]; p.textContent = pill[1]; t.appendChild(p); }
+  t.appendChild(document.createTextNode(title));
+  if (ids) t.appendChild(dots(ids));
+  el.appendChild(t);
+  if (why) { const w = document.createElement('div'); w.className = 'w'; w.textContent = why; el.appendChild(w); }
+  if (quote) { const q = document.createElement('div'); q.className = 'q'; q.textContent = quote; el.appendChild(q); }
+  if (actions.length) {
+    const a = document.createElement('div');
+    a.className = 'acts';
+    for (const [label, fn, primary] of actions) {
+      const b = document.createElement('button');
+      b.textContent = label;
+      if (primary) b.className = 'primary';
+      b.addEventListener('click', (e) => { e.stopPropagation(); fn(); });
+      a.appendChild(b);
+    }
+    el.appendChild(a);
+  }
+  el.addEventListener('click', () => {
+    const was = el.classList.contains('on');
+    clearCardSelection();
+    if (was) return setHighlight(null);
+    el.classList.add('on');
+    cardOn = title;
+    setHighlight(ids, links);
+    focusOn(ids);
+  });
+  return el;
+}
+function focusOn(ids) {
+  const ns = ids.map((id) => S.notes.find((n) => n.id === id)).filter(Boolean);
+  const b = bounds(ns);
+  if (!b) return;
+  const r = board.getBoundingClientRect();
+  const panelW = $('insights').hidden ? 0 : $('insights').offsetWidth;
+  const sx = (b.x0 + b.x1) / 2 * S.view.z + S.view.x, sy = (b.y0 + b.y1) / 2 * S.view.z + S.view.y;
+  // only move if the notes are off screen
+  const onScreen = b.x0 * S.view.z + S.view.x > 0 && b.x1 * S.view.z + S.view.x < r.width - panelW && b.y0 * S.view.z + S.view.y > 0 && b.y1 * S.view.z + S.view.y < r.height;
+  if (onScreen) return;
+  S.view.x += (r.width - panelW) / 2 - sx;
+  S.view.y += r.height / 2 - sy;
+  world.style.transition = 'transform 0.4s';
+  applyView();
+  setTimeout(() => (world.style.transition = ''), 420);
+}
+
+function refreshInsights() {
+  if ($('insights').hidden) return;
+  const body = $('insights-body');
+  body.replaceChildren();
+  const plain = S.notes.filter((n) => n.kind !== 'idea');
+  const readable = plain.filter((n) => Ideas.words(n.text).length);
+  if (readable.length < 2) {
+    const p = document.createElement('p');
+    p.className = 'lead';
+    p.textContent = 'Once there are a few notes with text on the board, this is where the patterns show up.';
+    body.appendChild(p);
+    return;
+  }
+  const lead = (s) => { const p = document.createElement('p'); p.className = 'lead'; p.textContent = s; body.appendChild(p); };
+  const h = (s) => { const x = document.createElement('h3'); x.textContent = s; body.appendChild(x); };
+  if (tab === 'cats') {
+    const gs = currentGroups();
+    lead(S.frames.length ? 'Your categories on the board. Click one to light up its notes.' : 'Notes that talk about the same thing. Click one to light up its notes, or put them in boxes on the board.');
+    if (!S.frames.length) {
+      const b = document.createElement('button');
+      b.className = 'primary';
+      b.textContent = 'Sort the board into these';
+      b.style.marginBottom = '12px';
+      b.addEventListener('click', () => sortIntoCategories(gs));
+      body.appendChild(b);
+    } else {
+      const b = document.createElement('button');
+      b.textContent = 'Re-sort from scratch';
+      b.style.marginBottom = '12px';
+      b.addEventListener('click', () => sortIntoCategories());
+      body.appendChild(b);
+    }
+    for (const g of gs) body.appendChild(card({ title: `${g.name} · ${g.notes.length}`, why: g.why, quote: g.notes.slice(0, 3).map(textOf).filter(Boolean).map((t) => '“' + t + '”').join('  '), ids: g.notes }));
+  } else if (tab === 'tri') {
+    const T = Ideas.triangulate(plain);
+    lead('Themes that more than one note backs up. A different post-it colour or a different scan counts as another source, so use one colour per person to make this sharper.');
+    if (!T.themes.length) lead('No word shows up on more than one note yet.');
+    const label = { strong: 'Strong', supported: 'Backed up', echo: 'One source' };
+    for (const th of T.themes) body.appendChild(card({ title: th.name, pill: [th.strength, label[th.strength]], why: th.why, quote: th.notes.slice(0, 3).map(textOf).map((t) => '“' + t + '”').join('  '), ids: th.notes }));
+    if (T.tensions.length) {
+      h('Problems and fixes');
+      for (const tn of T.tensions) body.appendChild(card({ title: tn.name, pill: ['tension', 'Discuss'], why: tn.why, ids: tn.notes, links: tn.against.flatMap((a) => tn.notes.filter((b) => !tn.against.includes(b)).map((b) => [a, b])) }));
+    }
+    if (T.lone.length) {
+      h('On their own');
+      body.appendChild(card({ title: `${T.lone.length} note${T.lone.length > 1 ? 's' : ''} nobody else mentions`, why: 'Could be a blind spot the others missed, or a one-off. Worth a look before you drop them.', ids: T.lone, links: [] }));
+    }
+  } else {
+    const C = Ideas.combine(plain, currentGroups());
+    lead('Notes that say the same thing can be merged into one. A whole category can be combined into a single idea card that keeps its sources.');
+    h('Say the same thing');
+    if (!C.dupes.length) lead('No near-duplicates.');
+    for (const d of C.dupes) body.appendChild(card({ title: `${d.notes.length} notes`, why: d.why, quote: d.notes.map(textOf).map((t) => '“' + t + '”').join('  →  '), ids: d.notes, actions: [['Merge into one', () => mergeNotes(d.notes, d.text), true]] }));
+    h('Combine a category into one idea');
+    if (!C.ideas.length) lead('Categories with three or more notes show up here.');
+    for (const c of C.ideas) {
+      const exists = S.notes.some((n) => n.kind === 'idea' && n.sources?.length === c.notes.length && c.notes.every((id) => n.sources.includes(id)));
+      body.appendChild(card({ title: c.name, why: c.why, quote: c.text, ids: c.notes, actions: exists ? [] : [['Make idea card', () => makeIdea(c), true]] }));
+    }
+  }
+}
+
+function mergeNotes(ids, text) {
+  snapshot();
+  const ns = ids.map((id) => S.notes.find((n) => n.id === id)).filter(Boolean);
+  const keep = ns.find((n) => n.img) || ns[0];
+  keep.text = text;
+  keep.merged = (keep.merged || 1) + ns.length - 1;
+  keep.lowConf = false;
+  S.notes = S.notes.filter((n) => n === keep || !ids.includes(n.id));
+  // idea cards that pointed at the removed notes now point at the kept one
+  for (const n of S.notes) if (n.sources) n.sources = [...new Set(n.sources.map((s) => (ids.includes(s) ? keep.id : s)))];
+  setHighlight(null);
+  render(); save(); refreshInsights();
+  toast(`Merged ${ns.length} notes into one`);
+}
+function makeIdea(c) {
+  snapshot();
+  const ns = c.notes.map((id) => S.notes.find((n) => n.id === id)).filter(Boolean);
+  const b = bounds(ns);
+  const id = uid();
+  S.notes.push({ id, kind: 'idea', text: c.text, color: 'white', sources: c.notes.slice(), x: b ? b.x1 + GAP * 2 : 0, y: b ? b.y0 : 0, tilt: 0 });
+  // with category boxes on the board, lay them out again so the card sits at the front of its box
+  if (S.frames.length) sortIntoCategories(currentGroups(), true);
+  else { render(); save(); refreshInsights(); }
+  setHighlight([id, ...c.notes], c.notes.map((s) => [id, s]));
+  toast('Idea card added above its notes. Double-click it to reword.');
+}
+
+// ---------------------------------------------------------------------------------------
+// scanning
+const video = $('cam'), overlay = $('overlay'), octx = overlay.getContext('2d');
+const small = document.createElement('canvas'), sctx = small.getContext('2d', { willReadFrequently: true });
+let captures = 0;
+let stream = null, scanning = false, lastRects = [], stableSince = 0, lastSig = '', session = null, queue = Promise.resolve(), pending = 0;
+
+$('btn-scan').addEventListener('click', openScanner);
+$('btn-scan-done').addEventListener('click', closeScanner);
+async function openScanner() {
+  $('scanner').hidden = false;
+  $('scan-list').replaceChildren();
+  session = 's' + (++S.sessions);
+  save();
+  Scan.reader().catch(() => {}); // start loading the reader now
+  $('scan-hint').textContent = 'Starting the camera…';
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment', width: { ideal: 1920 }, height: { ideal: 1080 } }, audio: false });
+    video.srcObject = stream;
+    await video.play().catch(() => {});
+    await new Promise((r) => (video.readyState >= 2 ? r() : video.addEventListener('loadeddata', r, { once: true })));
+    scanning = true;
+    $('btn-capture').disabled = false;
+    loop();
+  } catch (e) {
+    $('scan-hint').textContent = e?.name === 'NotAllowedError' ? 'Camera blocked. Allow it in the address bar and try again.' : 'No camera found.';
+  }
+}
+function closeScanner() {
+  scanning = false;
+  if (stream) for (const t of stream.getTracks()) t.stop();
+  stream = null;
+  video.srcObject = null;
+  $('scanner').hidden = true;
+  $('btn-capture').disabled = true;
+}
+
+function loop() {
+  if (!scanning) return;
+  const vw = video.videoWidth, vh = video.videoHeight;
+  if (vw) {
+    const sw = 360, sh = Math.round((sw * vh) / vw);
+    if (small.width !== sw) { small.width = sw; small.height = sh; }
+    sctx.drawImage(video, 0, 0, sw, sh);
+    lastRects = Scan.detect(sctx.getImageData(0, 0, sw, sh).data, sw, sh);
+    drawOverlay(vw, vh, sw);
+    // auto-capture: the same notes in the same places for a moment
+    const sig = lastRects.map((r) => `${Math.round(r.cx / 8)},${Math.round(r.cy / 8)}`).sort().join(';');
+    if (sig !== lastSig) { lastSig = sig; stableSince = performance.now(); }
+    $('scan-hint').textContent = lastRects.length ? `Found ${lastRects.length} post-it${lastRects.length > 1 ? 's' : ''}` + (pending ? ` · reading ${pending}…` : '') : (pending ? `Reading ${pending}…` : 'Looking for post-its…');
+    if ($('auto').checked && lastRects.length && performance.now() - stableSince > 1200 && sig !== autoDone) { autoDone = sig; capture(); }
+  }
+  setTimeout(() => requestAnimationFrame(loop), 120);
+}
+let autoDone = '';
+
+function drawOverlay(vw, vh, sw) {
+  const r = overlay.getBoundingClientRect();
+  const dpr = Math.min(2, window.devicePixelRatio || 1);
+  if (overlay.width !== Math.round(r.width * dpr)) { overlay.width = Math.round(r.width * dpr); overlay.height = Math.round(r.height * dpr); }
+  octx.setTransform(1, 0, 0, 1, 0, 0);
+  octx.clearRect(0, 0, overlay.width, overlay.height);
+  // the video is drawn with object-fit: contain
+  const k = Math.min(overlay.width / vw, overlay.height / vh);
+  const ox = (overlay.width - vw * k) / 2, oy = (overlay.height - vh * k) / 2;
+  const s = (vw / sw) * k;
+  for (const q of lastRects) {
+    octx.save();
+    const cx = ox + q.cx * s, cy = oy + q.cy * s;
+    octx.translate(cx, cy);
+    octx.rotate(q.angle);
+    octx.strokeStyle = '#2f6fed';
+    octx.lineWidth = 4 * dpr;
+    octx.setLineDash([12 * dpr, 6 * dpr]);
+    octx.strokeRect(-q.a * s, -q.b * s, 2 * q.a * s, 2 * q.b * s);
+    octx.restore();
+  }
+}
+
+$('btn-capture').addEventListener('click', () => capture());
+function capture() {
+  if (!lastRects.length) return toast('No post-its in view yet');
+  const vw = video.videoWidth, vh = video.videoHeight;
+  const full = document.createElement('canvas');
+  full.width = vw; full.height = vh;
+  full.getContext('2d').drawImage(video, 0, 0);
+  const scale = vw / small.width;
+  // left to right, top to bottom, the way you'd read a wall
+  const rects = lastRects.slice().sort((a, b) => (Math.abs(a.cy - b.cy) < Math.max(a.b, b.b) ? a.cx - b.cx : a.cy - b.cy));
+  flash();
+  const capId = ++captures;
+  let added = 0, dupes = 0;
+  const spots = freeSpots(rects.length + pending);
+  rects.forEach((rect) => {
+    const c = Scan.crop(full, rect, scale);
+    const fp = Scan.fingerprint(c);
+    // already on the wall from an earlier capture? (same colour and the same ink)
+    const inkBits = (fp.match(/1/g) || []).length;
+    if (inkBits >= 6 && S.notes.some((n) => n.capture !== capId && n.color === rect.colour && Scan.fpDistance(n.fp, fp) < Math.max(8, inkBits * 0.35))) { dupes++; return; }
+    const img = c.toDataURL('image/jpeg', 0.82);
+    const thumb = document.createElement('div');
+    thumb.className = 'thumb';
+    thumb.style.backgroundImage = `url(${img})`;
+    const cap = document.createElement('span');
+    cap.textContent = 'reading…';
+    thumb.appendChild(cap);
+    $('scan-list').prepend(thumb);
+    const at = spots[added++];
+    const note = { id: uid(), x: at.x, y: at.y, text: '', color: rect.colour, img, fp, session, capture: capId, tilt: tilt() };
+    snapshot();
+    S.notes.push(note);
+    render(); save();
+    pending++;
+    queue = queue.then(async () => {
+      try {
+        const r = await Scan.read(c);
+        const n = S.notes.find((x) => x.id === note.id);
+        if (n && !n.text) { n.text = r.text; n.lowConf = !!r.text && r.confidence < 55; }
+        cap.textContent = r.text || (r.blank ? 'blank' : 'couldn’t read');
+      } catch (e) {
+        cap.textContent = 'reader failed';
+        console.warn(e);
+      }
+      pending--;
+      render(); save(); refreshInsights();
+    });
+  });
+  if (added) toast(`Added ${added} note${added > 1 ? 's' : ''}` + (dupes ? ` (${dupes} already on the board)` : ''));
+  else if (dupes) toast('Those are already on the board');
+}
+function flash() {
+  const cam = $('scanner').querySelector('.cam');
+  cam.animate([{ boxShadow: 'inset 0 0 0 999px rgba(255,255,255,0.6)' }, { boxShadow: 'inset 0 0 0 999px rgba(255,255,255,0)' }], { duration: 300 });
+}
+
+// ---------------------------------------------------------------------------------------
+// menu, export, demo
+$('btn-add').addEventListener('click', () => openEditor(null));
+$('btn-undo').addEventListener('click', undo);
+$('btn-fit').addEventListener('click', fit);
+$('btn-more').addEventListener('click', (e) => { e.stopPropagation(); $('more-menu').hidden = !$('more-menu').hidden; });
+document.addEventListener('click', (e) => { if (!e.target.closest('#more-menu, #btn-more')) $('more-menu').hidden = true; });
+let clearArm = 0;
+$('btn-clear').addEventListener('click', (e) => {
+  if (Date.now() - clearArm > 3000) { clearArm = Date.now(); e.currentTarget.textContent = 'Click again to clear everything'; return; }
+  snapshot();
+  S.notes = []; S.frames = [];
+  e.currentTarget.textContent = 'Clear the board';
+  $('more-menu').hidden = true;
+  render(); save(); refreshInsights();
+  toast('Board cleared. Undo brings it back.');
+});
+function download(name, text, type) {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([text], { type }));
+  a.download = name;
+  document.body.appendChild(a);
+  a.click();
+  setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 500);
+}
+$('btn-export-json').addEventListener('click', () => download('idea-wall.json', JSON.stringify({ app: 'idea-wall', version: 1, notes: S.notes, frames: S.frames }), 'application/json'));
+$('file-json').addEventListener('change', async (e) => {
+  const f = e.target.files?.[0];
+  if (!f) return;
+  try {
+    const d = JSON.parse(await f.text());
+    if (!Array.isArray(d.notes)) throw new Error('not a board');
+    snapshot();
+    S.notes = d.notes; S.frames = d.frames || [];
+    render(); save(); fit(); refreshInsights();
+    toast(`Opened ${S.notes.length} notes`);
+  } catch (err) { toast('That file isn’t an Idea Wall board'); }
+  e.target.value = '';
+});
+$('btn-export-md').addEventListener('click', () => {
+  const plain = S.notes.filter((n) => n.kind !== 'idea');
+  const gs = currentGroups(), T = Ideas.triangulate(plain), ideas = S.notes.filter((n) => n.kind === 'idea');
+  const L = [`# Idea Wall summary`, '', `${plain.length} notes · ${new Date().toLocaleDateString()}`, ''];
+  if (ideas.length) { L.push('## Combined ideas', ''); for (const n of ideas) L.push(`- ${n.text}`); L.push(''); }
+  L.push('## Categories', '');
+  for (const g of gs) { L.push(`### ${g.name} (${g.notes.length})`, ''); for (const id of g.notes) L.push(`- ${textOf(id) || '(no text)'}`); L.push(''); }
+  if (T.themes.length) { L.push('## Themes several notes back up', ''); for (const t of T.themes) L.push(`- **${t.name}** (${t.strength}): ${t.why}`); L.push(''); }
+  if (T.tensions.length) { L.push('## Problems and fixes to discuss', ''); for (const t of T.tensions) L.push(`- **${t.name}**: ${t.why}`); L.push(''); }
+  download('idea-wall-summary.md', L.join('\n'), 'text/markdown');
+});
+const DEMO = [
+  ['Onboarding takes too long', 'yellow', 'a'], ['Skip the signup form, let people try first', 'pink', 'a'], ['Onboarding checklist', 'green', 'b'],
+  ['Video walkthrough for new users', 'blue', 'b'], ['New users get lost on day one', 'yellow', 'b'],
+  ['Pricing page is confusing', 'pink', 'a'], ['Student discount', 'yellow', 'a'], ['Show pricing before signup', 'green', 'b'], ['Annual plan cheaper pricing', 'blue', 'b'],
+  ['App crashes on login', 'yellow', 'a'], ['Login with Google', 'pink', 'b'], ['Remember me on login', 'green', 'b'],
+  ['Dark mode', 'blue', 'a'], ['Weekly email digest', 'pink', 'b'], ['Onboarding takes way too long', 'green', 'b'],
+];
+function demo() {
+  snapshot();
+  const spots = freeSpots(DEMO.length);
+  DEMO.forEach(([text, color, session], i) => S.notes.push({ id: uid(), text, color, session: 'demo-' + session, x: spots[i].x, y: spots[i].y, tilt: tilt() }));
+  $('more-menu').hidden = true;
+  render(); save(); fit(); refreshInsights();
+  toast('Example notes added. Try Sort into categories, then Insights.');
+}
+$('btn-demo').addEventListener('click', demo);
+$('btn-demo2').addEventListener('click', demo);
+
+let toastT = 0;
+function toast(msg) {
+  const t = $('toast');
+  t.textContent = msg;
+  t.classList.add('on');
+  clearTimeout(toastT);
+  toastT = setTimeout(() => t.classList.remove('on'), 3200);
+}
+
+// ---------------------------------------------------------------------------------------
+load();
+applyView();
+render();
+
+// for tests
+window.wall = {
+  get state() { return S; },
+  detect: Scan.detect, read: Scan.read, capture, sortIntoCategories, refreshInsights, toggleInsights,
+  setTab: (t) => document.querySelector(`.tabs [data-tab="${t}"]`).click(),
+  get rects() { return lastRects; },
+  get pending() { return pending; },
+  queue: () => queue,
+};
