@@ -5,7 +5,7 @@
 // so later uses start in seconds. It needs WebGPU (the graphics chip), which current
 // Chrome, Edge and Safari on a Mac have: the model is too big for the processor-only path.
 
-import { transformers } from './local-ai.js?v=6';
+import { transformers } from './local-ai.js?v=7';
 
 // Llama 3.2 1B in half precision: the model the Transformers.js WebGPU demos use.
 // (Qwen 2.5 overflowed in half precision on Mac graphics chips and wrote only '!!!'.)

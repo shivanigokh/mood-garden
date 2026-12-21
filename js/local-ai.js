@@ -51,11 +51,11 @@ export function transformers() {
     T.env.allowRemoteModels = false;
     T.env.allowLocalModels = true;
     T.env.localModelPath = new URL(BASE).pathname + 'models/'; // a path, not a full URL, or it counts as remote
-    T.env.useBrowserCache = false;
+    T.env.useBrowserCache = true; // keep the models after the first load, so later visits start fast
     const wasm = T.env.backends.onnx.wasm;
     wasm.wasmPaths = BASE + 'transformers/';
     wasm.numThreads = 1; // threads need special server headers; one is plenty here
-    wasm.proxy = false;
+    wasm.proxy = true; // run the models in a worker so the page never freezes while they think
     return T;
   })().catch((e) => { lib = null; throw e; }));
 }

@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <title>Idea Wall</title>
   <meta name="description" content="Scan your paper post-its with the camera onto a virtual whiteboard, then sort, triangulate and combine the ideas." />
-  <link rel="stylesheet" href="board.css?v=18" />
+  <link rel="stylesheet" href="board.css?v=19" />
 </head>
 <body>
   <header class="bar">
@@ -46,9 +46,9 @@
       <button id="key-x" class="x" aria-label="Hide the key">×</button>
       <b>How to read this board</b>
       <div><span class="k-label">Sensors</span> A concept, a theme your notes share.</div>
-      <div><span class="k-note"></span> Each note is pinned under its main concept, in that concept's colour.</div>
-      <div><svg width="34" height="14" aria-hidden="true"><path d="M2,3 C10,13 24,13 32,3" stroke="#e63946" stroke-width="3.5" fill="none" stroke-linecap="round"/></svg> A thread means the note also fits another concept. Its colour is that concept's colour.</div>
-      <div class="k-tip">Point at a note or a concept to see only its threads.</div>
+      <div><span class="k-note"></span> Notes are coloured by their main concept and sit under it.</div>
+      <div><svg width="34" height="14" aria-hidden="true"><path d="M2,3 C10,13 24,13 32,3" stroke="#e63946" stroke-width="3.5" fill="none" stroke-linecap="round"/></svg> Point at a note or a concept to see its threads to the other concepts it fits.</div>
+      <label class="k-tip"><input type="checkbox" id="key-all"> Show all threads</label>
     </div>
     <div id="empty" class="empty">
       <div class="stack" aria-hidden="true"><i></i><i></i><i></i></div>
@@ -145,6 +145,6 @@
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
   <script src="vendor/tesseract/tesseract.min.js?v=7.0.0"></script>
-  <script type="module" src="js/board.js?v=39"></script>
+  <script type="module" src="js/board.js?v=40"></script>
 </body>
 </html>

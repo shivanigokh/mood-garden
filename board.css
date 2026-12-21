@@ -193,7 +193,7 @@ button.big { padding: 12px 18px; font-size: 17px; }
 .frame.hub.loose .title { background: #8a867c; }
 .note.pinned::before { content: ""; position: absolute; left: 50%; top: 9px; width: 14px; height: 14px; margin: -7px 0 0 -7px; border-radius: 50%; z-index: 3; background: radial-gradient(circle at 35% 35%, #fff9 0 20%, transparent 22%), var(--pin); box-shadow: 0 2px 3px rgba(0,0,0,.35); }
 .note.pinned { border-top: 5px solid var(--pin); }
-#links path.thread { fill: none; stroke-width: 3.5; stroke-linecap: round; opacity: 0.8; filter: drop-shadow(0 2px 1.5px rgba(0,0,0,.22)); }
+#links path.thread { fill: none; stroke-width: 3.5; stroke-linecap: round; opacity: 0.85; }
 #links path.thread.dim { opacity: 0.1; }
 /* layers: boxes, then threads, then concept labels and notes on top */
 #links { z-index: 1; }
@@ -324,3 +324,11 @@ button.ghost:hover { background: #efece5; border-color: transparent; }
 .note.pinned .text { -webkit-line-clamp: 5; }
 .card { border-left-width: 1px; }
 .chip.on { border-color: transparent; }
+
+/* colour coded by category: the scan turns into ink on the concept's colour */
+.note.cat .photo { filter: grayscale(1) contrast(1.5) brightness(1.12); mix-blend-mode: multiply; margin: 0 0 6px; border-radius: 3px; }
+.note.cat { box-shadow: 0 1px 0 rgba(0,0,0,.04), 0 6px 14px -6px color-mix(in srgb, var(--pin) 55%, transparent); }
+.note.cat .text { color: #2b2a26; }
+.key .k-note { background: color-mix(in srgb, #1d70a2 26%, #fffdf7); }
+.key label.k-tip { display: flex; align-items: center; gap: 8px; cursor: pointer; color: var(--ink, #222); }
+.key label.k-tip input { width: 16px; height: 16px; accent-color: #1d70a2; margin: 0; }

@@ -4,7 +4,7 @@
 // sure the model was; unsure lines are usually part of a drawing and are dropped.
 // Free, and nothing leaves the device. The model loads on the first scan.
 
-import { transformers } from './local-ai.js?v=6';
+import { transformers } from './local-ai.js?v=7';
 import { inkOnly } from './scan.js?v=8';
 
 const ID = 'Xenova/trocr-small-handwritten';

@@ -7,9 +7,9 @@ import * as Ideas from './ideas.js?v=2';
 import * as Cloud from './cloud.js?v=4';
 import * as Hand from './hand.js?v=3';
 import * as Concepts from './concepts.js?v=5';
-import * as HandOCR from './hand-ocr.js?v=4';
-import * as Expand from './expand.js?v=4';
-import * as LocalAI from './local-ai.js?v=6';
+import * as HandOCR from './hand-ocr.js?v=5';
+import * as Expand from './expand.js?v=5';
+import * as LocalAI from './local-ai.js?v=7';
 
 const $ = (id) => document.getElementById(id);
 const NOTE = 180, GAP = 24;
@@ -251,7 +251,6 @@ function fillNote(el, n) {
   if (el._key !== key) {
     el._key = key;
     el.className = 'note' + (n.img ? ' has-photo' : '') + (n.kind === 'idea' ? ' idea' : '');
-    el.style.background = Scan.COLOURS[n.color] || Scan.COLOURS.yellow;
     el.replaceChildren();
     if (n.kind === 'idea') {
       const k = document.createElement('div');
@@ -293,7 +292,13 @@ function fillNote(el, n) {
   el.style.transform = `translate(${n.x}px, ${n.y}px) rotate(${n.tilt || 0}deg)`;
   const hub = n.kind !== 'idea' && S.frames.length ? homeHub(n) : null;
   el.classList.toggle('pinned', !!hub);
-  if (hub) el.style.setProperty('--pin', threadColour(hub.name));
+  // colour coded by category: the note takes its concept's colour, so a cluster reads at a glance
+  el.classList.toggle('cat', !!hub);
+  if (hub) {
+    const col = threadColour(hub.name);
+    el.style.setProperty('--pin', col);
+    el.style.background = `color-mix(in srgb, ${col} 26%, #fffdf7)`;
+  } else el.style.background = Scan.COLOURS[n.color] || Scan.COLOURS.yellow;
   el.classList.toggle('selected', selected.has(n.id));
   el.classList.toggle('dim', !!highlight && !highlight.ids.has(n.id));
   el.classList.toggle('lit', !!highlight && highlight.ids.has(n.id));
@@ -429,12 +434,20 @@ framesEl.addEventListener('pointerover', (e) => {
 framesEl.addEventListener('pointerout', (e) => { if (e.target.closest('.frame.hub .title')) setFocus(null); });
 function paintKey() {
   $('key').hidden = !S.frames.some((f) => f.hub) || localStorage.getItem('idea-wall-key-hidden') === '1';
+  $('key-all').checked = allThreads();
 }
+$('key-all').addEventListener('change', (e) => {
+  if (e.target.checked) localStorage.setItem('idea-wall-all-threads', '1'); else localStorage.removeItem('idea-wall-all-threads');
+  drawLinks();
+});
 $('key-x').addEventListener('click', () => { localStorage.setItem('idea-wall-key-hidden', '1'); paintKey(); toast('Bring the key back from the ⋯ menu.'); });
 $('btn-key').addEventListener('click', () => { $('more-menu').hidden = true; localStorage.removeItem('idea-wall-key-hidden'); paintKey(); if ($('key').hidden) toast('The key shows once the board is sorted by concept.'); });
 
+// threads stay hidden until you point at a note or a concept, unless you ask to see them all
+const allThreads = () => localStorage.getItem('idea-wall-all-threads') === '1';
 function drawThreads() {
   if (!S.frames.some((f) => f.hub)) return;
+  if (!focus && !allThreads() && !highlight) return;
   const NS = 'http://www.w3.org/2000/svg';
   const byName = new Map(S.frames.filter((f) => f.hub && !f.loose).map((f) => [f.name.toLowerCase(), f]));
   const g = document.createElementNS(NS, 'g');
@@ -453,6 +466,8 @@ function drawThreads() {
       const path = document.createElementNS(NS, 'path');
       path.setAttribute('d', `M${p.x},${p.y} C${p.x + dx * 0.2},${low} ${q.x - dx * 0.2},${low} ${q.x},${q.y}`);
       const rel = focus && (focus.note ? focus.note === n.id : focus.concept === f.name.toLowerCase());
+      if (focus && !rel) continue; // only the threads you are pointing at
+      if (highlight && !focus && !allThreads() && !highlight.ids.has(n.id)) continue;
       path.setAttribute('class', 'thread' + (highlight && !highlight.ids.has(n.id) ? ' dim' : '') + (focus ? (rel ? ' focus' : ' faded') : ''));
       path.style.stroke = threadColour(f.name);
       g.appendChild(path);
@@ -1737,8 +1752,10 @@ async function rereadOld() {
       const n = [...S.notes, ...DB.notes].find((x) => x.id === id);
       if (!n) return;
       try {
+        // try each old note once only, so a page load never redoes this work
+        for (const m of [...S.notes, ...DB.notes]) if (m.id === id) m.reread = true;
         const r = await readImg(n.img, n.fp);
-        if (r.reader !== 'hand') return;
+        if (r.reader !== 'hand') { save(); return; }
         for (const m of [...S.notes, ...DB.notes]) if (m.id === id && (!m.text || m.text === m.readText)) {
           m.text = r.text; m.readText = r.text; m.lowConf = !!r.text && r.confidence < 55; m.reader = 'hand'; m.reread = true;
           m.tags = m.auto ? [] : m.tags; m.tagged = null;
