@@ -63,8 +63,23 @@ export async function expand(idea, concepts = [], onText) {
       onText?.(tidy(text));
     },
   });
-  const user = `Idea: ${idea.trim()}` + (concepts.length ? `\nConcepts: ${concepts.join(', ')}` : '');
-  await pipe([{ role: 'system', content: SYSTEM }, { role: 'user', content: user }], {
+  // one worked example steers a small model to the format far better than rules alone
+  const example = [
+    { role: 'user', content: 'Idea: plant pot that sulks when you forget to water it' },
+    { role: 'assistant', content: `What it is: A plant pot with a face that visibly sulks when the soil gets dry.
+How it works:
+- Soil moisture sensor in the pot checks how dry it is every few minutes
+- Small servo turns a felt mouth from a smile to a pout
+- Microcontroller (ESP32) adds a dramatic sigh from a tiny speaker after two dry days
+Moment of use: You walk past, the pot turns away with a huff, and you guiltily grab the watering can.
+Why it's interesting: It turns a chore into a relationship you feel a bit bad about neglecting.
+Twists:
+- It gossips to your other plants when you forget
+- It forgives you slowly, smiling a little more with each watering
+Question to test: Does a sulking face make people water sooner than a plain reminder?` },
+  ];
+  const user = `Idea: ${idea.trim()}`;
+  await pipe([{ role: 'system', content: SYSTEM }, ...example, { role: 'user', content: user }], {
     max_new_tokens: 300, do_sample: false, repetition_penalty: 1.1, streamer, stopping_criteria: [stop],
   });
   if (broken) throw new Error('garbled');

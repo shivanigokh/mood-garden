@@ -8,7 +8,7 @@ import * as Cloud from './cloud.js?v=4';
 import * as Hand from './hand.js?v=3';
 import * as Concepts from './concepts.js?v=5';
 import * as HandOCR from './hand-ocr.js?v=4';
-import * as Expand from './expand.js?v=3';
+import * as Expand from './expand.js?v=4';
 import * as LocalAI from './local-ai.js?v=6';
 
 const $ = (id) => document.getElementById(id);
@@ -1565,6 +1565,13 @@ function toast(msg) {
 
 // ---------------------------------------------------------------------------------------
 load();
+// concept boxes from before the evidence-board look: show them as pinned labels with threads
+{
+  const shared = new Set(Concepts.inUse(S.notes.filter((n) => n.kind !== 'idea')).filter((c) => c.notes.length >= 2).map((c) => c.name.toLowerCase()));
+  let changed = false;
+  for (const f of S.frames) if (!f.hub && (shared.has(f.name.toLowerCase()) || f.name === 'No shared concept yet')) { f.hub = true; if (f.name === 'No shared concept yet') f.loose = true; changed = true; }
+  if (changed) { render(); save(); }
+}
 // expanded-idea cards the earlier writing model filled with '!!!!'
 {
   const junk = (n) => n.expanded && /!{12,}/.test(n.text || '');
