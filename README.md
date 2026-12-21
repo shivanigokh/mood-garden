@@ -143,6 +143,7 @@ answer. Rename, drag and merge freely.
   4.3.2 and the ONNX Runtime Web WebAssembly build it needs (Apache 2.0 and MIT).
   One unused model name is split in two in `transformers.min.js` so a secret
   scanner stops mistaking it for an API key.
+- `vendor/fonts/`: Caveat, a handwriting font for typed notes (SIL Open Font License).
 - `vendor/models/`: all-MiniLM-L6-v2 (quantised ONNX, Apache 2.0) for concept tagging,
   and trocr-small-handwritten (quantised ONNX, MIT) for reading handwriting.
 - `js/hand-ocr.js`: the on-device handwriting reader.

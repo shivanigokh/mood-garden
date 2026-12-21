@@ -672,7 +672,8 @@ function paintBoards() {
     item('Delete this board', () => deleteBoard(DB.current), 'danger');
   }
 }
-$('btn-board').addEventListener('click', (e) => { e.stopPropagation(); paintBoards(); $('board-menu').hidden = !$('board-menu').hidden; });
+$('btn-board').addEventListener('click', (e) => { e.stopPropagation(); paintBoards(); $('more-menu').hidden = true; $('board-menu').hidden = !$('board-menu').hidden; });
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') { $('board-menu').hidden = true; $('more-menu').hidden = true; } });
 document.addEventListener('click', (e) => { if (!e.target.closest('#board-menu, #btn-board')) $('board-menu').hidden = true; });
 let dlgFor = null;
 function boardDialog(id) {
@@ -778,6 +779,7 @@ function paintTags() {
     const b = document.createElement('button');
     const on = editing.tags.some((x) => Concepts.same(x, t));
     b.className = 'chip' + (on ? ' on' : '') + (sug.includes(t) ? ' sug' : '');
+    if (on) { b.style.background = threadColour(t); b.style.color = '#fff'; }
     b.textContent = t;
     b.title = sug.includes(t) ? 'Suggested from the text' : '';
     b.addEventListener('click', () => {
@@ -930,7 +932,7 @@ function sortIntoCategories(groups = null, quiet = false, silent = false) {
   refreshInsights();
   const boxes = groups.filter((g) => !g.loose).length, threads = linksEl.querySelectorAll('path.thread').length;
   const tagged = S.notes.filter((n) => n.kind !== 'idea' && n.tags?.length).length;
-  toast(`Laid out in ${boxes} box${boxes === 1 ? '' : 'es'}` + (threads ? ` with ${threads} thread${threads === 1 ? '' : 's'} to notes’ other concepts.`
+  toast((groups.some((g) => g.hub) ? `Laid out by ${boxes} concept${boxes === 1 ? '' : 's'}` : `Laid out in ${boxes} box${boxes === 1 ? '' : 'es'}`) + (threads ? ` with ${threads} thread${threads === 1 ? '' : 's'}.`
     : tagged ? '. No threads yet: no note has a second concept shared with another note.' : '. No threads yet: notes need concepts first.'));
 }
 $('btn-sort').addEventListener('click', async () => {
@@ -989,6 +991,8 @@ function card({ title, pill, why, quote, ids, links, actions = [] }) {
   t.className = 't';
   if (pill) { const p = document.createElement('span'); p.className = 'pill ' + pill[0]; p.textContent = pill[1]; t.appendChild(p); }
   t.appendChild(document.createTextNode(title));
+  const cname = String(title).split(' · ')[0].split(' × ')[0];
+  if (allConcepts().some((c) => Concepts.same(c, cname))) el.style.borderLeft = `4px solid ${threadColour(cname)}`;
   el.appendChild(t);
   if (why) { const w = document.createElement('div'); w.className = 'w'; w.textContent = why; el.appendChild(w); }
   if (quote) { const q = document.createElement('div'); q.className = 'q'; q.textContent = quote; el.appendChild(q); }
@@ -1536,7 +1540,7 @@ function flash() {
 $('btn-add').addEventListener('click', () => openEditor(null));
 $('btn-undo').addEventListener('click', undo);
 $('btn-fit').addEventListener('click', fit);
-$('btn-more').addEventListener('click', (e) => { e.stopPropagation(); $('more-menu').hidden = !$('more-menu').hidden; });
+$('btn-more').addEventListener('click', (e) => { e.stopPropagation(); $('board-menu').hidden = true; $('more-menu').hidden = !$('more-menu').hidden; });
 document.addEventListener('click', (e) => { if (!e.target.closest('#more-menu, #btn-more')) $('more-menu').hidden = true; });
 let clearArm = 0;
 $('btn-clear').addEventListener('click', (e) => {
