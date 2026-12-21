@@ -233,6 +233,7 @@ function render() {
   $('empty').hidden = S.notes.length > 0;
   // frames
   framesEl.replaceChildren(...S.frames.map(frameEl));
+  paintKey();
   // notes (reuse elements so moves animate)
   const have = new Map([...notesEl.children].map((el) => [el.dataset.id, el]));
   for (const n of S.notes) {
@@ -382,6 +383,56 @@ function threadColour(name) {
   }
   return hueOf.get(k);
 }
+// pointing at a note or a concept label shows only its threads
+let focus = null; // { note: id } or { concept: lowercased name }
+function applyFocus() {
+  const on = focus && !highlight;
+  const tagged = (n, c) => (n.tags || []).some((t) => t.toLowerCase() === c);
+  for (const el of notesEl.children) {
+    const n = S.notes.find((x) => x.id === el.dataset.id);
+    let keep = true;
+    if (on && n) {
+      if (focus.note) {
+        keep = n.id === focus.note;
+      } else keep = tagged(n, focus.concept);
+    }
+    el.classList.toggle('faded', on && !keep);
+  }
+  for (const el of framesEl.children) {
+    const f = S.frames.find((x) => x.id === el.dataset.id);
+    if (!f?.hub) continue;
+    let keep = true;
+    if (on) {
+      if (focus.note) { const me = S.notes.find((x) => x.id === focus.note); keep = !!me && tagged(me, f.name.toLowerCase()); }
+      else keep = f.name.toLowerCase() === focus.concept;
+    }
+    el.classList.toggle('faded', on && !keep);
+  }
+  drawLinks();
+}
+function setFocus(fx) {
+  if (JSON.stringify(fx) === JSON.stringify(focus)) return;
+  focus = fx; applyFocus();
+}
+notesEl.addEventListener('pointerover', (e) => {
+  if (!S.frames.some((f) => f.hub)) return;
+  const el = e.target.closest('.note');
+  setFocus(el ? { note: el.dataset.id } : null);
+});
+notesEl.addEventListener('pointerleave', () => setFocus(null));
+framesEl.addEventListener('pointerover', (e) => {
+  const t = e.target.closest('.frame.hub .title');
+  if (!t) return;
+  const f = S.frames.find((x) => x.id === t.parentElement.dataset.id);
+  if (f && !f.loose) setFocus({ concept: f.name.toLowerCase() });
+});
+framesEl.addEventListener('pointerout', (e) => { if (e.target.closest('.frame.hub .title')) setFocus(null); });
+function paintKey() {
+  $('key').hidden = !S.frames.some((f) => f.hub) || localStorage.getItem('idea-wall-key-hidden') === '1';
+}
+$('key-x').addEventListener('click', () => { localStorage.setItem('idea-wall-key-hidden', '1'); paintKey(); toast('Bring the key back from the ⋯ menu.'); });
+$('btn-key').addEventListener('click', () => { $('more-menu').hidden = true; localStorage.removeItem('idea-wall-key-hidden'); paintKey(); if ($('key').hidden) toast('The key shows once the board is sorted by concept.'); });
+
 function drawThreads() {
   if (!S.frames.some((f) => f.hub)) return;
   const NS = 'http://www.w3.org/2000/svg';
@@ -401,7 +452,8 @@ function drawThreads() {
       const low = Math.max(p.y, q.y) + sag * 0.6;
       const path = document.createElementNS(NS, 'path');
       path.setAttribute('d', `M${p.x},${p.y} C${p.x + dx * 0.2},${low} ${q.x - dx * 0.2},${low} ${q.x},${q.y}`);
-      path.setAttribute('class', 'thread' + (highlight && !highlight.ids.has(n.id) ? ' dim' : ''));
+      const rel = focus && (focus.note ? focus.note === n.id : focus.concept === f.name.toLowerCase());
+      path.setAttribute('class', 'thread' + (highlight && !highlight.ids.has(n.id) ? ' dim' : '') + (focus ? (rel ? ' focus' : ' faded') : ''));
       path.style.stroke = threadColour(f.name);
       g.appendChild(path);
     }

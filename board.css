@@ -199,3 +199,17 @@ button.big { padding: 12px 18px; font-size: 17px; }
 #links { z-index: 1; }
 #notes { position: relative; z-index: 3; }
 .frame.hub .title { z-index: 2; }
+
+.key { position: absolute; left: 14px; bottom: 14px; z-index: 20; background: #fff; border: 1px solid var(--line); border-radius: 10px; box-shadow: var(--shadow); padding: 12px 14px; width: 290px; font-size: 13px; line-height: 1.35; display: flex; flex-direction: column; gap: 8px; }
+.key[hidden] { display: none; }
+.key b { font-size: 14px; }
+.key > div { display: flex; gap: 8px; align-items: center; }
+.key .k-label { flex: none; background: #1d70a2; color: #fff; font-weight: 700; font-size: 11px; padding: 3px 7px; border-radius: 3px; }
+.key .k-note { flex: none; width: 26px; height: 22px; background: #ffd1e3; border-top: 4px solid #1d70a2; border-radius: 2px; box-shadow: 0 1px 3px rgba(0,0,0,.2); }
+.key svg { flex: none; }
+.key .k-tip { color: var(--muted); }
+.key .x { position: absolute; right: 6px; top: 4px; border: 0; background: none; font-size: 18px; color: var(--muted); padding: 2px 6px; }
+#notes .note.faded { opacity: 0.25; }
+#links path.thread.faded { opacity: 0.07; }
+#links path.thread.focus { opacity: 1; stroke-width: 4.5; }
+.frame.hub.faded .title { opacity: 0.35; }

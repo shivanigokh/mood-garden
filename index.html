@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <title>Idea Wall</title>
   <meta name="description" content="Scan your paper post-its with the camera onto a virtual whiteboard, then sort, triangulate and combine the ideas." />
-  <link rel="stylesheet" href="board.css?v=15" />
+  <link rel="stylesheet" href="board.css?v=16" />
 </head>
 <body>
   <header class="bar">
@@ -27,6 +27,7 @@
         <button id="btn-export-md">Download summary (.md)</button>
         <button id="btn-export-json">Download board (.json)</button>
         <label class="as-button">Open board (.json)<input id="file-json" type="file" accept="application/json,.json" hidden /></label>
+        <button id="btn-key">Show the board key</button>
         <button id="btn-reread">Read text on notes with no text</button>
         <button id="btn-reader">Claude: reading and analysis…</button>
         <button id="btn-demo">Load example notes</button>
@@ -40,6 +41,14 @@
       <div id="frames"></div>
       <svg id="links" aria-hidden="true"></svg>
       <div id="notes"></div>
+    </div>
+    <div id="key" class="key" hidden>
+      <button id="key-x" class="x" aria-label="Hide the key">×</button>
+      <b>How to read this board</b>
+      <div><span class="k-label">Sensors</span> A concept, a theme your notes share.</div>
+      <div><span class="k-note"></span> Each note is pinned under its main concept, in that concept's colour.</div>
+      <div><svg width="34" height="14" aria-hidden="true"><path d="M2,3 C10,13 24,13 32,3" stroke="#e63946" stroke-width="3.5" fill="none" stroke-linecap="round"/></svg> A thread means the note also fits another concept. Its colour is that concept's colour.</div>
+      <div class="k-tip">Point at a note or a concept to see only its threads.</div>
     </div>
     <div id="empty" class="empty">
       <h1>Put your post-its up</h1>
@@ -135,6 +144,6 @@
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
   <script src="vendor/tesseract/tesseract.min.js?v=7.0.0"></script>
-  <script type="module" src="js/board.js?v=36"></script>
+  <script type="module" src="js/board.js?v=37"></script>
 </body>
 </html>
