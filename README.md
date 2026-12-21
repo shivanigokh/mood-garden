@@ -70,13 +70,13 @@ first time you press the button, which takes a few seconds.
 ## Expanding an idea
 
 Double-click a note and press **Expand this idea**. A small writing model
-(Qwen2.5 1.5B Instruct) grows the note into what it is, how it works (parts,
+(Llama 3.2 1B Instruct) grows the note into what it is, how it works (parts,
 sensors, actuators), a moment of use, why it's interesting, bolder twists and a
 question to prototype. It keeps the idea's humour. **Put it on the board as an
 idea card** adds the result next to the note.
 
 It's free and the note never leaves your device, but the model is too big to
-ship with the board: the first use downloads about 1.2 GB from Hugging Face and
+ship with the board: the first use downloads about 1.24 GB from Hugging Face and
 the browser keeps it. It needs WebGPU (current Chrome, Edge or Safari on a Mac).
 
 ## Finding concepts with Claude (optional)

@@ -8,7 +8,7 @@ import * as Cloud from './cloud.js?v=4';
 import * as Hand from './hand.js?v=3';
 import * as Concepts from './concepts.js?v=3';
 import * as HandOCR from './hand-ocr.js?v=4';
-import * as Expand from './expand.js?v=2';
+import * as Expand from './expand.js?v=3';
 import * as LocalAI from './local-ai.js?v=6';
 
 const $ = (id) => document.getElementById(id);
@@ -1479,6 +1479,11 @@ function toast(msg) {
 
 // ---------------------------------------------------------------------------------------
 load();
+// expanded-idea cards the earlier writing model filled with '!!!!'
+{
+  const junk = (n) => n.expanded && /!{12,}/.test(n.text || '');
+  if (S.notes.some(junk) || DB.notes.some(junk)) { S.notes = S.notes.filter((n) => !junk(n)); DB.notes = DB.notes.filter((n) => !junk(n)); render(); save(); }
+}
 autoTag();
 rereadOld();
 
@@ -1487,6 +1492,7 @@ rereadOld();
 // expanding an idea with the on-device writing model
 let expanding = null;
 function paintExpand(n) {
+  if (n?.expansion && /!{12,}/.test(n.expansion)) delete n.expansion; // from the earlier broken model
   const b = $('ed-expand'), out = $('ed-exp-out'), note = $('ed-exp-note');
   $('ed-expand-wrap').hidden = !n || n.kind === 'idea';
   const busy = expanding && expanding === n?.id;
@@ -1517,7 +1523,7 @@ $('ed-expand').addEventListener('click', async () => {
     save();
   } catch (e) {
     console.warn('expand', e);
-    toast(String(e?.message) === 'no-webgpu' ? 'Expanding needs WebGPU. Try the latest Chrome or Safari.' : 'The writing model couldn’t run in this browser.');
+    toast(String(e?.message) === 'no-webgpu' ? 'Expanding needs WebGPU. Try the latest Chrome or Safari.' : String(e?.message) === 'garbled' ? 'The writing model produced garbage on this graphics chip, so nothing was saved.' : 'The writing model couldn’t run in this browser.');
     out.hidden = !n.expansion; out.textContent = n.expansion || '';
   }
   expanding = null;

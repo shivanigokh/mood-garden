@@ -1,5 +1,5 @@
 // Expanding a one-line idea into a fuller concept with a small language model
-// (Qwen2.5 1.5B Instruct) that runs in the browser. It's free and the note's text
+// (Llama 3.2 1B Instruct) that runs in the browser. It's free and the note's text
 // never leaves the device. The model is too big to ship with the board (about
 // 1.2 GB), so the first use downloads it from Hugging Face; the browser keeps it,
 // so later uses start in seconds. It needs WebGPU (the graphics chip), which current
@@ -7,8 +7,10 @@
 
 import { transformers } from './local-ai.js?v=6';
 
-const MODEL = 'onnx-community/Qwen2.5-1.5B-Instruct';
-export const SIZE = '1.2 GB';
+// Llama 3.2 1B in half precision: the model the Transformers.js WebGPU demos use.
+// (Qwen 2.5 overflowed in half precision on Mac graphics chips and wrote only '!!!'.)
+const MODEL = 'onnx-community/Llama-3.2-1B-Instruct-q4f16';
+export const SIZE = '1.24 GB';
 export const supported = () => !!navigator.gpu;
 let gen = null;
 
@@ -41,9 +43,7 @@ export function load(onProgress) {
     };
     const adapter = navigator.gpu ? await navigator.gpu.requestAdapter().catch(() => null) : null;
     if (!adapter) throw new Error('no-webgpu');
-    // half-precision weights where the graphics chip supports them (most Macs), full otherwise
-    const dtype = adapter.features.has('shader-f16') ? 'q4f16' : 'q4';
-    const pipe = await T.pipeline('text-generation', MODEL, { dtype, device: 'webgpu', progress_callback: progress });
+    const pipe = await T.pipeline('text-generation', MODEL, { dtype: 'q4f16', device: 'webgpu', progress_callback: progress });
     localStorage.setItem('idea-wall-expand-model', MODEL);
     return { T, pipe };
   })().catch((e) => { gen = null; throw e; }));
@@ -52,15 +52,22 @@ export function load(onProgress) {
 // expand one idea; onText gets the text so far as it's written
 export async function expand(idea, concepts = [], onText) {
   const { T, pipe } = await load();
-  let text = '';
+  let text = '', broken = false;
+  const stop = new T.InterruptableStoppingCriteria();
   const streamer = new T.TextStreamer(pipe.tokenizer, {
     skip_prompt: true, skip_special_tokens: true,
-    callback_function: (t) => { text += t; onText?.(tidy(text)); },
+    callback_function: (t) => {
+      text += t;
+      // garbage (a number overflowing on the graphics chip) shows as one character repeated
+      if (/(.)\1{11,}/.test(text.replace(/\s/g, ''))) { broken = true; stop.interrupt(); return; }
+      onText?.(tidy(text));
+    },
   });
   const user = `Idea: ${idea.trim()}` + (concepts.length ? `\nConcepts: ${concepts.join(', ')}` : '');
   await pipe([{ role: 'system', content: SYSTEM }, { role: 'user', content: user }], {
-    max_new_tokens: 260, do_sample: false, repetition_penalty: 1.1, streamer,
+    max_new_tokens: 300, do_sample: false, repetition_penalty: 1.1, streamer, stopping_criteria: [stop],
   });
+  if (broken) throw new Error('garbled');
   return tidy(text);
 }
 
