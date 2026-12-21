@@ -332,3 +332,15 @@ button.ghost:hover { background: #efece5; border-color: transparent; }
 .key .k-note { background: color-mix(in srgb, #1d70a2 26%, #fffdf7); }
 .key label.k-tip { display: flex; align-items: center; gap: 8px; cursor: pointer; color: var(--ink, #222); }
 .key label.k-tip input { width: 16px; height: 16px; accent-color: #1d70a2; margin: 0; }
+
+/* an open concept: everything else steps back */
+.note.away, .frame.away { opacity: 0 !important; visibility: hidden; pointer-events: none; }
+#board.spotlit .key { display: none; }
+.spot-bar { position: absolute; top: 16px; left: 16px; z-index: 20; display: flex; align-items: center; gap: 12px; background: #fff; border-radius: 12px; padding: 6px 14px 6px 6px; box-shadow: 0 6px 24px rgba(0,0,0,.14); font: 500 14px var(--ui); color: #444; }
+.spot-bar[hidden] { display: none; }
+.spot-bar #spot-back { display: flex; align-items: center; gap: 6px; font-weight: 600; color: #1d4ed8; background: #eef2ff; border-radius: 8px; padding: 8px 12px; }
+.spot-head { position: absolute; z-index: 2; font: 600 12px var(--ui); color: var(--c, #555); text-transform: none; padding-left: 12px; white-space: nowrap; pointer-events: none; }
+.spot-head::before { content: ""; position: absolute; left: 0; top: 4px; width: 7px; height: 7px; border-radius: 50%; background: var(--c, #999); }
+.spot-head.big { font-size: 15px; color: #333; padding-left: 0; }
+.spot-head.big::before { display: none; }
+#links path.thread.spot { opacity: .7; stroke-width: 3; }

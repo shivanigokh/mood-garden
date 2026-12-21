@@ -156,6 +156,7 @@ function placeNewcomers() {
   return true;
 }
 function switchBoard(id) {
+  if (spot) closeSpot();
   if (id === DB.current) return;
   leave();
   const fresh = enter(id);
@@ -298,7 +299,9 @@ function fillNote(el, n) {
       el.appendChild(b);
     }
   }
-  el.style.transform = `translate(${n.x}px, ${n.y}px) rotate(${n.tilt || 0}deg)`;
+  const sp = spot?.pos.get(n.id);
+  el.style.transform = sp ? `translate(${sp.x}px, ${sp.y}px)` : `translate(${n.x}px, ${n.y}px) rotate(${n.tilt || 0}deg)`;
+  el.classList.toggle('away', !!spot && !sp);
   const hub = n.kind !== 'idea' && S.frames.length ? homeHub(n) : null;
   el.classList.toggle('pinned', !!hub);
   // colour coded by category: the note takes its concept's colour, so a cluster reads at a glance
@@ -317,11 +320,13 @@ function frameEl(f) {
   el.className = 'frame' + (f.hub ? ' hub' : '') + (f.loose ? ' loose' : '');
   el.dataset.id = f.id;
   if (f.hub) el.style.setProperty('--c', f.loose ? '#8a867c' : threadColour(f.name));
-  Object.assign(el.style, { left: f.x + 'px', top: f.y + 'px', width: f.w + 'px', height: f.h + 'px' });
+  const sf = spot && (spot.frame === f.id ? spot.box : null);
+  if (spot && !sf) el.classList.add('away');
+  Object.assign(el.style, sf ? { left: sf.x + 'px', top: sf.y + 'px', width: sf.w + 'px', height: sf.h + 'px' } : { left: f.x + 'px', top: f.y + 'px', width: f.w + 'px', height: f.h + 'px' });
   const t = document.createElement('div');
   t.className = 'title';
   t.textContent = f.name;
-  t.title = 'Click to zoom in on this category. Drag to move it. Double-click to rename.';
+  t.title = f.hub && !f.loose ? 'Click to open this concept with everything linked to it. Drag to move it. Double-click to rename.' : 'Click to zoom in on this category. Drag to move it. Double-click to rename.';
   const c = document.createElement('span');
   c.className = 'count';
   c.textContent = String(membersOf(f).length);
@@ -372,6 +377,7 @@ function frameEl(f) {
       el.style.transition = '';
       for (const ne of notesEl.children) ne.style.transition = '';
       if (moved) { save(); drawLinks(); }
+      else if (e.detail < 2 && f.hub && !f.loose) { clearTimeout(t._z); t._z = setTimeout(() => t.contentEditable !== 'true' && (spot ? null : openSpot(f)), 250); }
       else if (e.detail < 2) { clearTimeout(t._z); t._z = setTimeout(() => t.contentEditable !== 'true' && zoomToFrame(f), 250); }
     };
     window.addEventListener('pointermove', mv);
@@ -431,7 +437,7 @@ function setFocus(fx) {
   focus = fx; applyFocus();
 }
 notesEl.addEventListener('pointerover', (e) => {
-  if (!S.frames.some((f) => f.hub)) return;
+  if (!S.frames.some((f) => f.hub) || spot) return;
   const el = e.target.closest('.note');
   setFocus(el ? { note: el.dataset.id } : null);
 });
@@ -440,7 +446,7 @@ framesEl.addEventListener('pointerover', (e) => {
   const t = e.target.closest('.frame.hub .title');
   if (!t) return;
   const f = S.frames.find((x) => x.id === t.parentElement.dataset.id);
-  if (f && !f.loose) setFocus({ concept: f.name.toLowerCase() });
+  if (f && !f.loose && !spot) setFocus({ concept: f.name.toLowerCase() });
 });
 framesEl.addEventListener('pointerout', (e) => { if (e.target.closest('.frame.hub .title')) setFocus(null); });
 function paintKey() {
@@ -458,6 +464,7 @@ $('btn-key').addEventListener('click', () => { $('more-menu').hidden = true; loc
 const allThreads = () => localStorage.getItem('idea-wall-all-threads') === '1';
 function drawThreads() {
   if (!S.frames.some((f) => f.hub)) return;
+  if (spot) return; // the open concept's layout says it all
   if (!focus && !allThreads() && !highlight) return;
   const NS = 'http://www.w3.org/2000/svg';
   const byName = new Map(S.frames.filter((f) => f.hub && !f.loose).map((f) => [f.name.toLowerCase(), f]));
@@ -486,6 +493,85 @@ function drawThreads() {
   }
   linksEl.appendChild(g);
 }
+// Opening a concept: its own notes and every note linked to it are gathered in one
+// place and zoomed in on. Nothing on the board moves for real; Back puts the view back.
+let spot = null; // { frame, name, box, pos: Map(id -> {x,y}), heads: [{x,y,name,colour}], view }
+function openSpot(f) {
+  const name = f.name.toLowerCase();
+  const mine = membersOf(f).filter((n) => n.kind !== 'idea');
+  const linked = S.notes.filter((n) => n.kind !== 'idea' && !mine.includes(n) && (n.tags || []).some((t) => t.toLowerCase() === name));
+  const pos = new Map(), heads = [];
+  const P = NOTE + 16;
+  const cols = Math.max(3, Math.min(6, Math.ceil(Math.sqrt(Math.max(mine.length, linked.length) * 1.8))));
+  const ox = f.x, oy = f.y; // open it where it sits, so the eye doesn't jump
+  mine.forEach((n, i) => pos.set(n.id, { x: ox + (i % cols) * P, y: oy + 56 + Math.floor(i / cols) * P }));
+  const rows = Math.ceil(mine.length / cols) || 0;
+  let y = oy + 56 + rows * P + (mine.length ? 70 : 0);
+  // linked notes follow in one block, sorted by the concept they live under; their
+  // colour says where each one comes from
+  const order = S.frames.filter((x) => x.hub).map((x) => x.id);
+  const at = (n) => { const h = homeHub(n); return h ? order.indexOf(h.id) : 999; };
+  linked.sort((a, b) => at(a) - at(b));
+  if (linked.length) heads.push({ x: ox, y: y - 30, text: `Also linked to ${f.name}`, big: true });
+  linked.forEach((n, i) => pos.set(n.id, { x: ox + (i % cols) * P, y: y + Math.floor(i / cols) * P }));
+  const all = [...pos.values()];
+  const box = { x: f.x, y: f.y, w: cols * P - 16, h: Math.max(...all.map((p) => p.y + NOTE), f.y + 64) - f.y };
+  spot = { frame: f.id, name, box, pos, heads, view: { ...S.view } };
+  focus = null; selected.clear();
+  board.classList.add('spotlit');
+  $('spot-bar').hidden = false;
+  $('spot-name').textContent = `${f.name} · ${mine.length} note${mine.length === 1 ? '' : 's'}${linked.length ? ` + ${linked.length} linked` : ''}`;
+  render();
+  paintSpotHeads();
+  const b = { x0: box.x - 30, y0: box.y - 110, x1: box.x + box.w + 30, y1: box.y + box.h + 30 }; // room for the Back bar
+  fit(b, true);
+}
+function closeSpot() {
+  if (!spot) return;
+  const v = spot.view;
+  spot = null;
+  board.classList.remove('spotlit');
+  $('spot-bar').hidden = true;
+  render();
+  paintSpotHeads();
+  S.view = v;
+  world.style.transition = 'transform 0.45s ease'; setTimeout(() => (world.style.transition = ''), 470);
+  applyView();
+}
+function paintSpotHeads() {
+  world.querySelectorAll('.spot-head').forEach((e) => e.remove());
+  if (!spot) return;
+  for (const h of spot.heads) {
+    const d = document.createElement('div');
+    d.className = 'spot-head' + (h.big ? ' big' : '');
+    d.textContent = h.text;
+    if (h.colour) d.style.setProperty('--c', h.colour);
+    d.style.left = h.x + 'px'; d.style.top = h.y + 'px';
+    world.appendChild(d);
+  }
+}
+function drawSpotThreads() {
+  const f = S.frames.find((x) => x.id === spot.frame);
+  if (!f) return;
+  const NS = 'http://www.w3.org/2000/svg', g = document.createElementNS(NS, 'g');
+  const q = { x: spot.box.x + 22, y: spot.box.y + 6 };
+  for (const n of S.notes) {
+    const p0 = spot.pos.get(n.id);
+    if (!p0 || homeHub(n) === f) continue;
+    const p = { x: p0.x + NOTE / 2, y: p0.y + 9 };
+    const dx = q.x - p.x, d = Math.hypot(dx, q.y - p.y);
+    const sag = Math.min(120, 20 + d * 0.12), low = Math.max(p.y, q.y) + sag * 0.4;
+    const path = document.createElementNS(NS, 'path');
+    path.setAttribute('d', `M${p.x},${p.y} C${p.x + dx * 0.25},${low} ${q.x - dx * 0.6},${q.y + 40} ${q.x},${q.y}`);
+    path.setAttribute('class', 'thread spot');
+    path.style.stroke = threadColour(f.name);
+    g.appendChild(path);
+  }
+  linksEl.appendChild(g);
+}
+$('spot-back').addEventListener('click', closeSpot);
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && spot && !e.target.closest('textarea, input, [contenteditable="true"]')) closeSpot(); });
+
 // where a note's pin is: top middle
 const pinOf = (n) => ({ x: n.x + NOTE / 2, y: n.y + 9 });
 // the concept a note lives under (for its pin colour)
@@ -585,7 +671,7 @@ function startPinch() {
 function startNoteDrag(e, id) {
   e.stopPropagation();
   const n = S.notes.find((x) => x.id === id);
-  if (!n) return;
+  if (!n || spot) return; // notes stay put while a concept is open; double-click still edits
   if (e.shiftKey || e.metaKey || e.ctrlKey) {
     selected.has(id) ? selected.delete(id) : selected.add(id);
     render();
@@ -886,6 +972,7 @@ function freeSpots(k) {
 // ---------------------------------------------------------------------------------------
 // categories on the board
 function sortIntoCategories(groups = null, quiet = false, silent = false) {
+  if (spot) closeSpot();
   if (S.notes.length < 2 && !silent) return toast('Add a few notes first');
   groups = groups || Ideas.categorise(S.notes.filter((n) => n.kind !== 'idea'));
   if (!quiet) snapshot();

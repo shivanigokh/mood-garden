@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <title>Idea Wall</title>
   <meta name="description" content="Scan your paper post-its with the camera onto a virtual whiteboard, then sort, triangulate and combine the ideas." />
-  <link rel="stylesheet" href="board.css?v=20" />
+  <link rel="stylesheet" href="board.css?v=21" />
 </head>
 <body>
   <header class="bar">
@@ -42,13 +42,17 @@
       <svg id="links" aria-hidden="true"></svg>
       <div id="notes"></div>
     </div>
+    <div id="spot-bar" class="spot-bar" hidden>
+      <button id="spot-back" class="ghost"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 18l-6-6 6-6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>Back to the whole board</button>
+      <span id="spot-name"></span>
+    </div>
     <div id="key" class="key" hidden>
       <button id="key-x" class="x" aria-label="Hide the key">×</button>
       <b>How to read this board</b>
       <div><span class="k-label">Sensors</span> A concept, a theme your notes share.</div>
       <div><span class="k-note"></span> Notes are coloured by their main concept and sit under it.</div>
       <div><svg width="34" height="14" aria-hidden="true"><path d="M2,3 C10,13 24,13 32,3" stroke="#e63946" stroke-width="3.5" fill="none" stroke-linecap="round"/></svg> Point at a note or a concept to see its threads to the other concepts it fits.</div>
-      <div class="k-tip">Click a concept's label to zoom in on it. The fit button zooms back out.</div>
+      <div class="k-tip">Click a concept's label to open it with every note linked to it.</div>
       <label class="k-tip"><input type="checkbox" id="key-all"> Show all threads</label>
     </div>
     <div id="empty" class="empty">
@@ -146,6 +150,6 @@
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
   <script src="vendor/tesseract/tesseract.min.js?v=7.0.0"></script>
-  <script type="module" src="js/board.js?v=41"></script>
+  <script type="module" src="js/board.js?v=42"></script>
 </body>
 </html>
