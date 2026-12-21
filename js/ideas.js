@@ -196,15 +196,17 @@ export function triangulate(notes) {
   const themes = [];
   for (const { terms, idx } of bySet.values()) {
     const ns = idx.map((i) => withText[i]);
+    // a note scanned twice, or copied, is one voice: count distinct texts per colour,
+    // and colours as people
+    const voices = new Set(ns.map((n) => n.color + '|' + (n.text || '').toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 24)));
+    if (voices.size < 2) continue;
     const colours = new Set(ns.map((n) => n.color));
-    const sessions = new Set(ns.map((n) => n.session || 'typed'));
-    const sources = Math.max(colours.size, sessions.size);
-    const strength = idx.length >= 3 && sources >= 2 ? 'strong' : sources >= 2 ? 'supported' : 'echo';
+    const strength = colours.size >= 3 ? 'strong' : colours.size === 2 ? 'supported' : 'echo';
     const name = terms.map(P.label).slice(0, 2).join(' / ');
-    const score = idx.length + 1.5 * (colours.size - 1) + (sessions.size - 1);
+    const score = voices.size + 2 * (colours.size - 1);
     themes.push({
-      name, strength, score, notes: ns.map((n) => n.id), colours: colours.size, sessions: sessions.size,
-      why: explain(idx.length, colours.size, sessions.size, strength),
+      name, strength, score, notes: ns.map((n) => n.id), colours: colours.size,
+      why: explain(voices.size, colours.size, strength),
     });
   }
   // keep themes that add something: drop one whose notes are a subset of a stronger theme's
@@ -216,25 +218,15 @@ export function triangulate(notes) {
     kept.push(th);
     void s;
   }
-  // tensions: within a theme, some notes are negative/problem-framed and others aren't
-  const tensions = [];
-  for (const th of kept.slice(0, 12)) {
-    const ns = th.notes.map((id) => withText.find((n) => n.id === id));
-    const neg = ns.filter((n) => NEG.test(n.text)), pos = ns.filter((n) => !NEG.test(n.text));
-    if (neg.length && pos.length) tensions.push({ name: th.name, notes: th.notes, against: neg.map((n) => n.id), why: `${neg.length} note${neg.length > 1 ? 's' : ''} raise${neg.length > 1 ? '' : 's'} a problem with “${th.name}” and ${pos.length} suggest${pos.length > 1 ? '' : 's'} something for it. Check whether the suggestions answer the problem, or disagree.` });
-  }
+  const tensions = []; // finding real disagreements needs reading for meaning: left to the Claude analysis
   const lone = withText.filter((n, i) => !P.docs[i].some((t) => (byTerm.get(t) || []).length > 1)).map((n) => n.id);
   return { themes: kept.slice(0, 12), tensions: tensions.slice(0, 5), lone };
 }
 
-function explain(n, colours, sessions, strength) {
-  const src = [];
-  if (colours > 1) src.push(`${colours} colours`);
-  if (sessions > 1) src.push(`${sessions} scans`);
-  const from = src.length ? ` from ${src.join(' and ')}` : ' from one source';
-  if (strength === 'strong') return `${n} notes${from}: independent notes agree, so this is a strong signal.`;
-  if (strength === 'supported') return `${n} notes${from}: backed up by more than one source.`;
-  return `${n} notes, all the same colour and scan, so possibly one person repeating it.`;
+function explain(n, colours, strength) {
+  if (strength === 'strong') return `${n} different notes in ${colours} colours share this word. If each colour is a person, ${colours} people raised it.`;
+  if (strength === 'supported') return `${n} different notes in 2 colours share this word: possibly two people.`;
+  return `${n} different notes share this word, all the same colour, so possibly one person.`;
 }
 
 // ---------------------------------------------------------------------------------------

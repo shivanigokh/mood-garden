@@ -4,34 +4,132 @@
 // duplicates and whole categories into single ideas. Saved in this browser only.
 import * as Scan from './scan.js?v=8';
 import * as Ideas from './ideas.js?v=2';
-import * as Cloud from './cloud.js?v=2';
+import * as Cloud from './cloud.js?v=3';
 import * as Hand from './hand.js?v=2';
 
 const $ = (id) => document.getElementById(id);
 const NOTE = 180, GAP = 24;
-const KEY = 'idea-wall-v1';
+const KEY = 'idea-wall-v1'; // the old single board, read once to move it over
 const board = $('board'), world = $('world'), notesEl = $('notes'), framesEl = $('frames'), linksEl = $('links');
 
 // ---------------------------------------------------------------------------------------
 // state
+// DB holds every board. S is the board on screen: its notes (the same objects as in DB),
+// its category boxes and its view. The main board shows every note from every board.
+const KEY2 = 'idea-wall-v2';
+const MAIN = 'main';
+let DB = { v: 2, boards: [], current: MAIN, notes: [], frames: {}, views: {}, analysis: {}, sessions: 0 };
 let S = { notes: [], frames: [], view: { x: 40, y: 40, z: 1 }, sessions: 0 };
 const undoStack = [];
 let selected = new Set();
 let highlight = null; // { ids, links: [[a, b]] }
 
 const uid = () => Math.random().toString(36).slice(2, 10);
+const onMain = () => DB.current === MAIN;
+const boardName = (id) => (id === MAIN ? 'Main board' : DB.boards.find((b) => b.id === id)?.name || 'Main board only');
 function load() {
   try {
-    const raw = localStorage.getItem(KEY);
-    if (raw) S = Object.assign(S, JSON.parse(raw));
+    const raw = localStorage.getItem(KEY2);
+    if (raw) DB = Object.assign(DB, JSON.parse(raw));
+    else {
+      // first run after boards arrived: the old single board becomes the first project
+      const old = localStorage.getItem(KEY);
+      if (old) {
+        const o = JSON.parse(old);
+        const id = 'b' + uid();
+        DB.boards = [{ id, name: 'First board' }];
+        DB.notes = (o.notes || []).map((n) => ({ ...n, board: id }));
+        DB.frames = { [id]: o.frames || [] };
+        DB.views = { [id]: o.view };
+        DB.sessions = o.sessions || 0;
+        DB.current = id;
+      }
+    }
   } catch (e) { /* private window: start empty */ }
+  if (DB.current !== MAIN && !DB.boards.some((b) => b.id === DB.current)) DB.current = MAIN;
+  enter(DB.current);
+}
+// a note in its stored form: x, y on its own board; mx, my on the main board
+function stored(n) {
+  if (!onMain()) return n;
+  const { px, py, ...rest } = n;
+  return { ...rest, x: px, y: py, mx: n.x, my: n.y };
+}
+// put S back into DB
+function flush() {
+  const cur = DB.current;
+  if (onMain()) DB.notes = S.notes.slice();
+  else {
+    for (const n of S.notes) if (n.board === undefined) n.board = cur;
+    const keep = new Set(S.notes);
+    DB.notes = DB.notes.filter((n) => n.board !== cur && !keep.has(n)).concat(S.notes);
+  }
+  DB.frames[cur] = S.frames;
+  DB.views[cur] = S.view;
+  DB.sessions = S.sessions;
 }
 let saveT = 0;
 function save() {
   clearTimeout(saveT);
-  saveT = setTimeout(() => {
-    try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) { toast('This browser is out of space for the board. Download it from ⋯ to keep it.'); }
-  }, 250);
+  saveT = setTimeout(saveNow, 250);
+}
+function saveNow() {
+  clearTimeout(saveT);
+  flush();
+  try {
+    localStorage.setItem(KEY2, JSON.stringify({ ...DB, notes: DB.notes.map(stored) }));
+  } catch (e) { toast('This browser is out of space for the board. Download it from ⋯ to keep it.'); }
+}
+// show a board
+function enter(id) {
+  DB.current = id;
+  if (id === MAIN) {
+    // main-board positions swap in; each note's own-board position waits in px, py
+    for (const n of DB.notes) { n.px = n.x; n.py = n.y; n.x = n.mx; n.y = n.my; delete n.mx; delete n.my; }
+    S = { notes: DB.notes.slice(), frames: DB.frames[MAIN] || [], view: DB.views[MAIN] || null, sessions: DB.sessions };
+  } else {
+    S = { notes: DB.notes.filter((n) => n.board === id), frames: DB.frames[id] || [], view: DB.views[id] || null, sessions: DB.sessions };
+  }
+  const fresh = !S.view;
+  if (fresh) S.view = { x: 40, y: 40, z: 1 };
+  return fresh;
+}
+function leave() {
+  flush();
+  if (onMain()) for (const n of DB.notes) { n.mx = n.x; n.my = n.y; n.x = n.px; n.y = n.py; delete n.px; delete n.py; }
+}
+const placed = (n) => Number.isFinite(n.x) && Number.isFinite(n.y);
+// notes new to this board (moved here, or never laid out on the main board) need a spot
+function placeNewcomers() {
+  const lost = S.notes.filter((n) => !placed(n));
+  if (!lost.length) return false;
+  if (onMain() && !S.frames.length && !S.notes.some(placed) && DB.boards.length) {
+    // first visit to the main board: one box per project board
+    const groups = DB.boards.map((b) => ({ name: b.name, notes: S.notes.filter((n) => n.board === b.id && n.kind !== 'idea').map((n) => n.id), board: b.id }))
+      .filter((g) => g.notes.length);
+    const mainOnly = S.notes.filter((n) => !DB.boards.some((b) => b.id === n.board) && n.kind !== 'idea').map((n) => n.id);
+    if (mainOnly.length) groups.push({ name: 'Main board only', notes: mainOnly });
+    if (groups.length) { sortIntoCategories(groups, true, true); return true; }
+  }
+  const spots = freeSpots(lost.length);
+  lost.forEach((n, i) => { n.x = spots[i].x; n.y = spots[i].y; });
+  return true;
+}
+function switchBoard(id) {
+  if (id === DB.current) return;
+  leave();
+  const fresh = enter(id);
+  undoStack.length = 0;
+  selected.clear();
+  highlight = null;
+  notesEl.replaceChildren();
+  placeNewcomers();
+  applyView();
+  render();
+  saveNow();
+  if (fresh) setTimeout(fit, 30);
+  paintBoards();
+  refreshInsights();
 }
 function snapshot() {
   undoStack.push(JSON.stringify({ notes: S.notes, frames: S.frames }));
@@ -70,7 +168,8 @@ function zoomAt(cx, cy, f) {
   save();
 }
 function bounds(list = S.notes) {
-  if (!list.length) return null;
+  list = list.filter(placed);
+  if (!list.length && !S.frames.length) return null;
   let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
   for (const n of list) { x0 = Math.min(x0, n.x); y0 = Math.min(y0, n.y); x1 = Math.max(x1, n.x + NOTE); y1 = Math.max(y1, n.y + NOTE); }
   for (const f of S.frames) { x0 = Math.min(x0, f.x); y0 = Math.min(y0, f.y - 20); x1 = Math.max(x1, f.x + f.w); y1 = Math.max(y1, f.y + f.h); }
@@ -106,7 +205,8 @@ function render() {
   drawLinks();
 }
 function fillNote(el, n) {
-  const key = [n.text, n.img ? 1 : 0, n.color, n.kind, n.lowConf].join('|');
+  const tag = onMain() ? boardName(n.board) : '';
+  const key = [n.text, n.img ? 1 : 0, n.color, n.kind, n.lowConf, tag].join('|');
   if (el._key !== key) {
     el._key = key;
     el.className = 'note' + (n.img ? ' has-photo' : '') + (n.kind === 'idea' ? ' idea' : '');
@@ -128,6 +228,12 @@ function fillNote(el, n) {
     t.className = 'text' + (n.text ? '' : ' empty-text');
     t.textContent = n.text || (n.img ? 'Double-click to type what it says' : 'Empty note');
     el.appendChild(t);
+    if (tag && DB.boards.length) {
+      const g = document.createElement('div');
+      g.className = 'proj';
+      g.textContent = tag;
+      el.appendChild(g);
+    }
     if (n.lowConf && n.text) {
       const b = document.createElement('div');
       b.className = 'badge';
@@ -370,6 +476,102 @@ window.addEventListener('keydown', (e) => {
 });
 
 // ---------------------------------------------------------------------------------------
+// boards
+function moveToBoard(n, to, isNew = false) {
+  const target = to || undefined;
+  if (!isNew && (n.board || undefined) === target) return;
+  if (onMain()) {
+    n.board = target;
+    if (!isNew) { n.px = undefined; n.py = undefined; } // find it a free spot on its new board
+    else if (target) { n.px = undefined; n.py = undefined; }
+    return;
+  }
+  if (target === DB.current) return;
+  // off this board: it stays on the main board and turns up on the other one
+  flush();
+  n.board = target;
+  S.notes = S.notes.filter((x) => x !== n);
+  n.x = undefined; n.y = undefined;
+  toast(target ? `Moved to ${boardName(target)}` : 'Moved to the main board only');
+}
+function paintBoards() {
+  $('board-name').textContent = boardName(DB.current);
+  const m = $('board-menu');
+  m.replaceChildren();
+  const item = (label, fn, cls = '', count = null) => {
+    const b = document.createElement('button');
+    b.textContent = label;
+    if (cls) b.className = cls;
+    if (count !== null) { const c = document.createElement('span'); c.className = 'count'; c.textContent = count; b.appendChild(c); }
+    b.addEventListener('click', (e) => { e.stopPropagation(); m.hidden = true; fn(); });
+    m.appendChild(b);
+  };
+  const all = onMain() ? S.notes : DB.notes;
+  item('Main board · everything', () => switchBoard(MAIN), onMain() ? 'cur' : '', all.length);
+  for (const b of DB.boards) {
+    const k = onMain() ? S.notes.filter((n) => n.board === b.id).length : (b.id === DB.current ? S.notes.length : DB.notes.filter((n) => n.board === b.id).length);
+    item(b.name, () => switchBoard(b.id), b.id === DB.current ? 'cur' : '', k);
+  }
+  m.appendChild(document.createElement('hr'));
+  item('+ New project board', () => boardDialog(null));
+  if (!onMain()) {
+    item('Rename this board', () => boardDialog(DB.current));
+    item('Delete this board', () => deleteBoard(DB.current), 'danger');
+  }
+}
+$('btn-board').addEventListener('click', (e) => { e.stopPropagation(); paintBoards(); $('board-menu').hidden = !$('board-menu').hidden; });
+document.addEventListener('click', (e) => { if (!e.target.closest('#board-menu, #btn-board')) $('board-menu').hidden = true; });
+let dlgFor = null;
+function boardDialog(id) {
+  dlgFor = id;
+  $('board-dlg-title').textContent = id ? 'Rename board' : 'New project board';
+  $('board-dlg-name').value = id ? boardName(id) : '';
+  $('board-dlg').hidden = false;
+  setTimeout(() => $('board-dlg-name').focus(), 30);
+}
+$('board-dlg-cancel').addEventListener('click', () => { $('board-dlg').hidden = true; });
+$('board-dlg-name').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('board-dlg-save').click(); if (e.key === 'Escape') $('board-dlg').hidden = true; });
+$('board-dlg-save').addEventListener('click', () => {
+  const name = $('board-dlg-name').value.trim();
+  if (!name) return;
+  $('board-dlg').hidden = true;
+  if (dlgFor) {
+    DB.boards.find((b) => b.id === dlgFor).name = name;
+    // its box on the main board keeps up with the name
+    for (const f of DB.frames[MAIN] || []) if (f.board === dlgFor) f.name = name;
+    render(); saveNow(); paintBoards();
+  } else newBoard(name);
+});
+function newBoard(name) {
+  const id = 'b' + uid();
+  DB.boards.push({ id, name });
+  switchBoard(id);
+  toast(`New board “${name}”. Notes you scan here also show on the main board.`);
+  return id;
+}
+let delArm = 0;
+function deleteBoard(id) {
+  if (Date.now() - delArm > 4000) {
+    delArm = Date.now();
+    toast('Click Delete this board again to delete it. Its notes stay on the main board.');
+    return;
+  }
+  delArm = 0;
+  flush();
+  for (const n of DB.notes) if (n.board === id) { n.board = undefined; }
+  DB.boards = DB.boards.filter((b) => b.id !== id);
+  delete DB.frames[id]; delete DB.views[id];
+  S.notes = []; S.frames = [];
+  DB.current = '__gone';
+  // go to the main board without writing the deleted board back
+  const fresh = enter(MAIN);
+  undoStack.length = 0; selected.clear(); highlight = null; notesEl.replaceChildren();
+  placeNewcomers(); applyView(); render(); saveNow(); paintBoards(); refreshInsights();
+  if (fresh) setTimeout(fit, 30);
+  toast('Board deleted. Its notes are still on the main board.');
+}
+
+// ---------------------------------------------------------------------------------------
 // editor
 let editing = null;
 function openEditor(id, at = null) {
@@ -379,6 +581,10 @@ function openEditor(id, at = null) {
   $('ed-img').hidden = !n?.img;
   if (n?.img) $('ed-img').src = n.img;
   $('ed-del').hidden = !n;
+  const sel = $('ed-board');
+  sel.replaceChildren(...[...DB.boards.map((b) => [b.id, b.name]), ['', 'Main board only']].map(([v, t]) => { const o = document.createElement('option'); o.value = v; o.textContent = t; return o; }));
+  sel.value = n ? (DB.boards.some((b) => b.id === n.board) ? n.board : '') : (onMain() ? '' : DB.current);
+  sel.parentElement.hidden = !DB.boards.length || n?.kind === 'idea';
   paintSwatches();
   $('editor').hidden = false;
   setTimeout(() => $('ed-text').focus(), 30);
@@ -407,10 +613,13 @@ $('ed-save').addEventListener('click', () => {
       // a scanned note whose reading was fixed by hand: learn from it
       if (n.img && text && text !== (n.readText ?? n.text)) Hand.learn(n.img, text, n.fp).then(showReaderLine);
       n.text = text; n.color = editing.color; n.lowConf = false;
+      moveToBoard(n, $('ed-board').value);
     }
   } else if (text) {
     const at = editing.at || freeSpots(1)[0];
-    S.notes.push({ id: uid(), x: at.x, y: at.y, text, color: editing.color, session: 'typed', tilt: tilt() });
+    const n = { id: uid(), x: at.x, y: at.y, text, color: editing.color, session: 'typed', tilt: tilt() };
+    S.notes.push(n);
+    if (DB.boards.length) moveToBoard(n, $('ed-board').value, true);
   }
   closeEditor();
   render(); save(); refreshInsights();
@@ -436,8 +645,8 @@ function freeSpots(k) {
 
 // ---------------------------------------------------------------------------------------
 // categories on the board
-function sortIntoCategories(groups = null, quiet = false) {
-  if (S.notes.length < 2) return toast('Add a few notes first');
+function sortIntoCategories(groups = null, quiet = false, silent = false) {
+  if (S.notes.length < 2 && !silent) return toast('Add a few notes first');
   groups = groups || Ideas.categorise(S.notes.filter((n) => n.kind !== 'idea'));
   if (!quiet) snapshot();
   const ideaCards = S.notes.filter((n) => n.kind === 'idea');
@@ -454,7 +663,7 @@ function sortIntoCategories(groups = null, quiet = false) {
     const rows = Math.ceil(ids.length / cols);
     const w = cols * (NOTE + GAP) + GAP, h = rows * (NOTE + GAP) + GAP + 16;
     if (x > 0 && x + w > maxW) { x = 0; y += rowH + 70; rowH = 0; }
-    const f = { id: uid(), name: g.name, x, y, w, h, _ids: ids, loose: !!g.loose };
+    const f = { id: uid(), name: g.name, x, y, w, h, _ids: ids, loose: !!g.loose, ...(g.board ? { board: g.board } : {}) };
     ids.forEach((id, i) => {
       const n = S.notes.find((q) => q.id === id);
       if (!n) return;
@@ -474,6 +683,7 @@ function sortIntoCategories(groups = null, quiet = false) {
   setHighlight(null);
   render();
   save();
+  if (silent) return;
   if (quiet) return refreshInsights();
   setTimeout(fit, 60);
   refreshInsights();
@@ -558,6 +768,7 @@ function card({ title, pill, why, quote, ids, links, actions = [] }) {
   return el;
 }
 function focusOn(ids) {
+  if (!ids?.length) return;
   const ns = ids.map((id) => S.notes.find((n) => n.id === id)).filter(Boolean);
   const b = bounds(ns);
   if (!b) return;
@@ -589,6 +800,9 @@ function refreshInsights() {
   }
   const lead = (s) => { const p = document.createElement('p'); p.className = 'lead'; p.textContent = s; body.appendChild(p); };
   const h = (s) => { const x = document.createElement('h3'); x.textContent = s; body.appendChild(x); };
+  // Claude's reading of the board, when there is one
+  const A = analysisBar(body, readable);
+  if (A) return claudeInsights(body, A, lead, h);
   if (tab === 'cats') {
     const gs = currentGroups();
     lead(S.frames.length ? 'Your categories on the board. Click one to light up its notes.' : 'Notes that talk about the same thing. Click one to light up its notes, or put them in boxes on the board.');
@@ -632,6 +846,100 @@ function refreshInsights() {
     for (const c of C.ideas) {
       const exists = S.notes.some((n) => n.kind === 'idea' && n.sources?.length === c.notes.length && c.notes.every((id) => n.sources.includes(id)));
       body.appendChild(card({ title: c.name, why: c.why, quote: c.text, ids: c.notes, actions: exists ? [] : [['Make idea card', () => makeIdea(c), true]] }));
+    }
+  }
+}
+
+// ---- Claude analysis
+const sigOf = (ns) => ns.map((n) => n.id + ':' + n.text).sort().join('|');
+let analysing = false, analyseErr = '';
+function analysisBar(body, readable) {
+  const bar = document.createElement('div');
+  bar.className = 'ai-bar';
+  const saved = DB.analysis?.[DB.current];
+  const stale = saved && saved.sig !== sigOf(readable);
+  if (!Cloud.enabled()) {
+    bar.append('This is quick word matching. For a real reading of what your notes mean, ');
+    const b = document.createElement('button');
+    b.className = 'link'; b.textContent = 'add a Claude key';
+    b.addEventListener('click', openReader);
+    bar.append(b, '.');
+    body.appendChild(bar);
+    return null;
+  }
+  const b = document.createElement('button');
+  b.className = 'primary';
+  b.disabled = analysing;
+  b.textContent = analysing ? 'Claude is reading the board…' : saved ? (stale ? 'Notes changed: analyse again' : 'Analyse again') : 'Analyse with Claude';
+  b.addEventListener('click', () => runAnalysis(readable));
+  bar.appendChild(b);
+  if (analyseErr) { const e = document.createElement('div'); e.className = 'err'; e.textContent = analyseErr; bar.appendChild(e); }
+  else if (saved) { const t = document.createElement('div'); t.className = 'when'; t.textContent = `Analysed ${new Date(saved.at).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}${stale ? ', before your latest changes' : ''}.`; bar.appendChild(t); }
+  body.appendChild(bar);
+  return saved?.res || null;
+}
+async function runAnalysis(readable) {
+  analysing = true; analyseErr = '';
+  refreshInsights();
+  try {
+    const res = await Cloud.analyse(readable.map((n) => ({ id: n.id, text: n.text, colour: n.color, board: boardName(onMain() ? n.board : DB.current) })));
+    DB.analysis = DB.analysis || {};
+    DB.analysis[DB.current] = { at: Date.now(), sig: sigOf(readable), res };
+    saveNow();
+  } catch (e) {
+    console.warn(e);
+    analyseErr = e?.status === 401 ? 'Your API key was not accepted.' : (e?.message || 'Claude couldn’t be reached.');
+  }
+  analysing = false;
+  refreshInsights();
+}
+function claudeInsights(body, A, lead, h) {
+  const live = new Set(S.notes.map((n) => n.id));
+  const keep = (ids) => (ids || []).filter((id) => live.has(id));
+  const quotes = (ids) => keep(ids).slice(0, 3).map(textOf).filter(Boolean).map((t) => '“' + t + '”').join('  ');
+  const pairs = (ids) => ids.slice(1).map((b) => [ids[0], b]);
+  if (tab === 'cats') {
+    if (A.overview) lead(A.overview);
+    const themes = A.themes.map((t) => ({ ...t, notes: keep(t.notes) })).filter((t) => t.notes.length);
+    const b = document.createElement('button');
+    b.className = 'primary'; b.textContent = 'Put these themes on the board'; b.style.marginBottom = '12px';
+    b.addEventListener('click', () => {
+      const used = new Set(themes.flatMap((t) => t.notes));
+      const rest = S.notes.filter((n) => n.kind !== 'idea' && !used.has(n.id)).map((n) => n.id);
+      const gs = themes.map((t) => ({ name: t.name, notes: t.notes, loose: /^other$/i.test(t.name) }));
+      if (rest.length) gs.push({ name: 'Not analysed yet', notes: rest, loose: true });
+      sortIntoCategories(gs);
+    });
+    body.appendChild(b);
+    for (const t of themes) body.appendChild(card({ title: `${t.name} · ${t.notes.length}`, why: t.summary, quote: quotes(t.notes), ids: t.notes }));
+  } else if (tab === 'tri') {
+    lead('What several people raised on their own, where they disagree, and what nobody has covered yet. Each colour counts as a person.');
+    h('Raised by more than one person');
+    const sig = A.signals.map((t) => ({ ...t, notes: keep(t.notes) })).filter((t) => t.notes.length >= 2);
+    if (!sig.length) lead('Nothing yet: no idea shows up from two different colours.');
+    for (const t of sig) body.appendChild(card({ title: t.insight, pill: t.strength === 'strong' ? ['strong', 'Strong'] : ['supported', 'Some support'], why: t.why, quote: quotes(t.notes), ids: t.notes }));
+    const ten = A.tensions.map((t) => ({ ...t, notes: keep(t.notes) })).filter((t) => t.notes.length >= 2);
+    if (ten.length) {
+      h('Pulling in different directions');
+      for (const t of ten) body.appendChild(card({ title: t.title, pill: ['tension', 'Discuss'], why: t.why, quote: quotes(t.notes), ids: t.notes, links: pairs(t.notes) }));
+    }
+    if (A.gaps.length) {
+      h('Questions nobody has answered');
+      for (const g of A.gaps) body.appendChild(card({ title: g.question, why: g.why, ids: [] }));
+    }
+  } else {
+    lead('Notes that say the same thing, and ideas that combine several notes into something stronger.');
+    const dup = A.duplicates.map((t) => ({ ...t, notes: keep(t.notes) })).filter((t) => t.notes.length >= 2);
+    h('Say the same thing');
+    if (!dup.length) lead('No duplicates.');
+    for (const d of dup) body.appendChild(card({ title: `${d.notes.length} notes`, why: 'These say the same thing. Merging keeps one note with the clearest wording.', quote: d.notes.map(textOf).map((t) => '“' + t + '”').join('  →  '), ids: d.notes, actions: [['Merge into one', () => mergeNotes(d.notes, d.text || textOf(d.notes[0])), true]] }));
+    h('Combined ideas');
+    for (const c of A.ideas) {
+      const ids = keep(c.notes);
+      if (!ids.length) continue;
+      const text = `${c.title}: ${c.idea}`;
+      const exists = S.notes.some((n) => n.kind === 'idea' && n.text === text);
+      body.appendChild(card({ title: c.title, why: c.idea, quote: quotes(ids), ids, actions: exists ? [] : [['Make idea card', () => makeIdea({ text, notes: ids }), true]] }));
     }
   }
 }
@@ -899,6 +1207,7 @@ let clearArm = 0;
 $('btn-clear').addEventListener('click', (e) => {
   if (Date.now() - clearArm > 3000) { clearArm = Date.now(); e.currentTarget.textContent = 'Click again to clear everything'; return; }
   snapshot();
+  // on a project board this clears that board; on the main board, everything
   S.notes = []; S.frames = [];
   e.currentTarget.textContent = 'Clear the board';
   $('more-menu').hidden = true;
@@ -967,12 +1276,17 @@ function toast(msg) {
 
 // ---------------------------------------------------------------------------------------
 load();
+placeNewcomers();
 applyView();
 render();
+paintBoards();
+window.addEventListener('pagehide', saveNow);
 
 // for tests
 window.wall = {
   get state() { return S; },
+  get db() { return DB; },
+  switchBoard, newBoard: (name) => newBoard(name),
   detect: Scan.detect, read: Scan.read, capture, sortIntoCategories, refreshInsights, toggleInsights,
   setTab: (t) => document.querySelector(`.tabs [data-tab="${t}"]`).click(),
   get rects() { return lastRects; },

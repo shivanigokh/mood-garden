@@ -5,11 +5,15 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <title>Idea Wall</title>
   <meta name="description" content="Scan your paper post-its with the camera onto a virtual whiteboard, then sort, triangulate and combine the ideas." />
-  <link rel="stylesheet" href="board.css?v=6" />
+  <link rel="stylesheet" href="board.css?v=8" />
 </head>
 <body>
   <header class="bar">
     <div class="brand"><span class="logo" aria-hidden="true"></span>Idea Wall</div>
+    <div class="boards">
+      <button id="btn-board" aria-haspopup="true"><span id="board-name">Main board</span> <span aria-hidden="true">▾</span></button>
+      <div id="board-menu" class="menu left" hidden></div>
+    </div>
     <div class="tools">
       <button id="btn-scan" class="primary"><span class="l">Scan post-its</span><span class="s">Scan</span></button>
       <button id="btn-add"><span class="l">Add note</span><span class="s">Add</span></button>
@@ -23,7 +27,7 @@
         <button id="btn-export-md">Download summary (.md)</button>
         <button id="btn-export-json">Download board (.json)</button>
         <label class="as-button">Open board (.json)<input id="file-json" type="file" accept="application/json,.json" hidden /></label>
-        <button id="btn-reader">Handwriting reader…</button>
+        <button id="btn-reader">Claude: reading and analysis…</button>
         <button id="btn-demo">Load example notes</button>
         <button id="btn-clear" class="danger">Clear the board</button>
       </div>
@@ -78,6 +82,7 @@
       <img id="ed-img" alt="" hidden />
       <textarea id="ed-text" rows="4" placeholder="What does this note say?"></textarea>
       <div class="swatches" id="ed-colours"></div>
+      <label class="ed-board">Board <select id="ed-board"></select></label>
       <div class="row">
         <button id="ed-del" class="danger">Delete</button>
         <span class="grow"></span>
@@ -89,8 +94,8 @@
 
   <div id="reader" class="editor" hidden>
     <div class="editor-card">
-      <h2 class="reader-title">Handwriting reader</h2>
-      <p class="reader-note">The built-in reader runs on this device but struggles with handwriting. Add your Anthropic API key to have Claude read notes instead. Each note's cleaned-up scan is then sent from this browser to Anthropic to be read, and usage is billed to your API account. Your key is kept only in this browser.</p>
+      <h2 class="reader-title">Claude</h2>
+      <p class="reader-note">Add your Anthropic API key and Claude reads your handwriting and analyses your boards: themes, what several people raised, disagreements, gaps and combined ideas. Note scans and note text are then sent from this browser to Anthropic, and usage is billed to your API account. Your key is kept only in this browser. Without a key, everything stays on this device with simpler reading and word matching.</p>
       <input id="reader-key" type="password" autocomplete="off" spellcheck="false" placeholder="sk-ant-…" />
       <p class="reader-note">Get a key at <a href="https://platform.claude.com/settings/keys" target="_blank" rel="noopener">platform.claude.com</a>. <span id="reader-status"></span></p>
       <p class="reader-note"><strong>Your handwriting.</strong> <span id="hand-line"></span> <button id="hand-clear" class="link">Forget them</button></p>
@@ -103,9 +108,21 @@
     </div>
   </div>
 
+  <div id="board-dlg" class="editor" hidden>
+    <div class="editor-card">
+      <h2 class="reader-title" id="board-dlg-title">New board</h2>
+      <input id="board-dlg-name" type="text" maxlength="60" placeholder="Project name" />
+      <div class="row">
+        <span class="grow"></span>
+        <button id="board-dlg-cancel">Cancel</button>
+        <button id="board-dlg-save" class="primary">Save</button>
+      </div>
+    </div>
+  </div>
+
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
   <script src="vendor/tesseract/tesseract.min.js?v=7.0.0"></script>
-  <script type="module" src="js/board.js?v=11"></script>
+  <script type="module" src="js/board.js?v=13"></script>
 </body>
 </html>

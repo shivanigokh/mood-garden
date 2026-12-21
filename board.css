@@ -149,3 +149,19 @@ button.big { padding: 12px 18px; font-size: 17px; }
 .reader-line button { font: inherit; background: none; border: 0; padding: 0; color: #2f6fed; cursor: pointer; text-decoration: underline; }
 .reader-note .link { font: inherit; background: none; border: 0; padding: 0; color: #2f6fed; cursor: pointer; text-decoration: underline; }
 #btn-capture kbd { font: 600 11px var(--ui); margin-left: 8px; padding: 2px 6px; border-radius: 4px; background: rgba(255,255,255,0.22); vertical-align: 2px; }
+.boards { position: relative; margin-left: 14px; }
+#btn-board { font-weight: 600; max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.menu.left { left: 0; right: auto; min-width: 240px; }
+.menu .count { float: right; color: #888; font-weight: 400; margin-left: 12px; }
+.menu button.cur { font-weight: 700; }
+.menu hr { border: 0; border-top: 1px solid var(--line); margin: 4px 0; }
+.note .proj { position: absolute; top: -10px; left: 8px; max-width: 150px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 600 11px var(--ui); background: #2b2b2b; color: #fff; padding: 2px 7px; border-radius: 999px; }
+.ed-board { display: flex; align-items: center; gap: 8px; font-size: 14px; color: #555; }
+.ed-board select { font: 14px var(--ui); padding: 6px 8px; border: 1px solid var(--line); border-radius: 8px; flex: 1; }
+#board-dlg-name { font: 16px var(--ui); padding: 10px; border: 1px solid var(--line); border-radius: 8px; }
+@media (max-width: 760px) { .boards { margin-left: 0; } #btn-board { max-width: 130px; } }
+.ai-bar { margin: 0 0 14px; padding: 12px; border-radius: 10px; background: #f4f1ff; font-size: 14px; line-height: 1.45; color: #333; }
+.ai-bar .primary { width: 100%; }
+.ai-bar .when { margin-top: 6px; font-size: 12px; color: #666; }
+.ai-bar .err { margin-top: 6px; font-size: 13px; color: #b3261e; }
+.ai-bar .link { font: inherit; background: none; border: 0; padding: 0; color: #2f6fed; cursor: pointer; text-decoration: underline; }

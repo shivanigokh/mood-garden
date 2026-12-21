@@ -42,10 +42,29 @@ your browser to Anthropic's API to be read.
 - Leave a small gap between notes, and keep hands out of the shot.
 - Even light without glare works best.
 
+## Boards
+
+Make a project board for each thing you're ideating on (the board menu at the
+top left). Notes you scan or add on a project board also appear on the **main
+board**, where everything lives, with a tag saying which project each came from.
+The first time you open the main board, it puts each project's notes in its own
+box; after that you can arrange it however you like, or sort everything into
+themes across projects. Move a note to another board from its editor. Deleting
+a board keeps its notes on the main board.
+
+## Analysing a board with Claude (optional)
+
+With a Claude key added, the Insights panel has **Analyse with Claude**. Claude
+reads every note on the board for meaning and returns themes, ideas several
+people raised on their own (each colour counts as a person, and rescans of one
+note count once), disagreements, questions nobody has answered, duplicates, and
+combined ideas you can turn into idea cards or lay out on the board. Without a
+key, the panel falls back to simple word matching.
+
 ## Reading handwriting with Claude (optional)
 
 The built-in reader works offline but struggles with handwriting and drawings.
-For much better reading, open **… → Handwriting reader**, paste an Anthropic API
+For much better reading, open **… → Claude: reading and analysis**, paste an Anthropic API
 key (from platform.claude.com) and save. Claude then reads each note, and
 describes drawings in a few words. The key is kept only in your browser, the
 scan of each note is sent straight from your browser to Anthropic, and usage is
@@ -58,7 +77,7 @@ Every time you fix the text of a scanned note, the board keeps that note's scan
 and the right words as an example (the last 12, in your browser only). Claude is
 shown your recent examples before it reads a new note, so it learns how you
 form your letters. The built-in reader uses the words you've written before to
-correct near misses. Forget the examples under **… → Handwriting reader**.
+correct near misses. Forget the examples under **… → Claude: reading and analysis**.
 
 ## Limits
 
@@ -76,7 +95,7 @@ answer. Rename, drag and merge freely.
 - `js/board.js`: the board, scanner and insights panel.
 - `js/scan.js`: post-it detection, cropping and text reading.
 - `js/ideas.js`: categorising, triangulating and combining ideas.
-- `js/cloud.js`: the optional Claude handwriting reader.
+- `js/cloud.js`: the optional Claude reader and board analysis.
 - `js/hand.js`: learning your handwriting from your corrections.
 - `vendor/tesseract/`: [Tesseract.js](https://github.com/naptha/tesseract.js)
   7.0.0 and its English model, bundled so text reading works offline. Apache 2.0
