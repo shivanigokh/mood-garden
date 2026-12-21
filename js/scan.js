@@ -232,20 +232,28 @@ function morph(src, w, h, r, grow) {
 }
 
 // Cut one note out of the full-size frame, turned straight. scale: full / small.
-export function crop(src, rect, scale, size = 360) {
+export function crop(src, rect, scale, size = 480) {
   if (!rect.quad) return cropBox(src, rect, scale, size);
-  const Q = rect.quad.map(([x, y]) => [x * scale, y * scale]);
+  if (!src._px) src._px = src.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, src.width, src.height);
+  let Q = rect.quad.map(([x, y]) => [x * scale, y * scale]);
+  // the corners found on the small preview are only roughly right: look again closely
+  try { Q = refineCorners(src._px, Q) || Q; } catch (e) { console.warn(e); }
   const dist = (p, q) => Math.hypot(p[0] - q[0], p[1] - q[1]);
   const qw = (dist(Q[0], Q[1]) + dist(Q[3], Q[2])) / 2, qh = (dist(Q[0], Q[3]) + dist(Q[1], Q[2])) / 2;
   const outW = qw >= qh ? size : Math.round((size * qw) / qh), outH = qw >= qh ? Math.round((size * qh) / qw) : size;
-  if (!src._px) src._px = src.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, src.width, src.height);
-  const S = src._px, sd = S.data, SW = S.width, SH = S.height;
   const c = document.createElement('canvas');
   c.width = outW; c.height = outH;
   const g = c.getContext('2d', { willReadFrequently: true });
-  const out = g.createImageData(outW, outH), od = out.data;
+  const out = g.createImageData(outW, outH);
+  warp(src._px, Q, out, 0.012); // trim a hair off the edge
+  g.putImageData(out, 0, 0);
+  return c;
+}
+
+// sample the quad Q of image S into the ImageData out (bilinear), trimming `inset` of each side
+function warp(S, Q, out, inset = 0) {
+  const sd = S.data, SW = S.width, SH = S.height, od = out.data, outW = out.width, outH = out.height;
   const H = squareToQuad(Q);
-  const inset = 0.025; // trim the very edge: it is where the background shows through
   for (let y = 0; y < outH; y++) {
     const v = inset + ((y + 0.5) / outH) * (1 - 2 * inset);
     for (let x = 0; x < outW; x++) {
@@ -262,8 +270,90 @@ export function crop(src, rect, scale, size = 360) {
       od[o + 3] = 255;
     }
   }
-  g.putImageData(out, 0, 0);
-  return c;
+}
+
+// Find the note's edges again at full resolution. Warp a slightly larger area flat, mark
+// the paper by its colour, walk in from each side to where the paper starts, and fit a
+// straight line through those points that ignores fingers (they push points inward).
+export function refineCorners(S, Q) {
+  const cx = Q.reduce((t, p) => t + p[0], 0) / 4, cy = Q.reduce((t, p) => t + p[1], 0) / 4;
+  const grow = 1.14;
+  const E = Q.map(([x, y]) => [cx + (x - cx) * grow, cy + (y - cy) * grow]);
+  const N = 400;
+  const img = new ImageData(N, N), d = img.data;
+  warp(S, E, img, 0);
+  // paper colour: bright majority of the middle
+  const lum = (i) => 0.3 * d[i] + 0.59 * d[i + 1] + 0.11 * d[i + 2];
+  const mid = [];
+  for (let y = N * 0.3; y < N * 0.7; y += 2) for (let x = N * 0.3; x < N * 0.7; x += 2) mid.push(((y | 0) * N + (x | 0)) * 4);
+  mid.sort((p, q) => lum(q) - lum(p));
+  const top = mid.slice(Math.floor(mid.length * 0.05), Math.floor(mid.length * 0.5));
+  let pr = 0, pg = 0, pb = 0;
+  for (const i of top) { pr += d[i]; pg += d[i + 1]; pb += d[i + 2]; }
+  pr /= top.length; pg /= top.length; pb /= top.length;
+  const ps = pr + pg + pb, pl = 0.3 * pr + 0.59 * pg + 0.11 * pb;
+  const paper = new Uint8Array(N * N);
+  for (let k = 0; k < N * N; k++) {
+    const i = k * 4, r = d[i], g = d[i + 1], b = d[i + 2], s = r + g + b + 1, l = lum(i);
+    const cd = Math.abs(r / s - pr / ps) + Math.abs(g / s - pg / ps) + Math.abs(b / s - pb / ps);
+    paper[k] = cd < 0.07 && l > pl * 0.55 && l < pl * 1.35 ? 1 : 0;
+  }
+  const run = 4, lim = Math.round(N * 0.35);
+  const at = (x, y) => paper[y * N + x];
+  // points where paper starts, walking inward from each side
+  const sides = [[], [], [], []]; // top, right, bottom, left
+  for (let t = Math.round(N * 0.12); t < N * 0.88; t += 2) {
+    for (let k = 0; k < lim; k++) if (at(t, k) && at(t, k + 1) && at(t, k + 2) && at(t, k + run - 1)) { if (k) sides[0].push([t, k]); break; }
+    for (let k = 0; k < lim; k++) if (at(N - 1 - k, t) && at(N - 2 - k, t) && at(N - 3 - k, t) && at(N - run - k, t)) { if (k) sides[1].push([N - 1 - k, t]); break; }
+    for (let k = 0; k < lim; k++) if (at(t, N - 1 - k) && at(t, N - 2 - k) && at(t, N - 3 - k) && at(t, N - run - k)) { if (k) sides[2].push([t, N - 1 - k]); break; }
+    for (let k = 0; k < lim; k++) if (at(k, t) && at(k + 1, t) && at(k + 2, t) && at(k + run - 1, t)) { if (k) sides[3].push([k, t]); break; }
+  }
+  const lines = sides.map(fitLine);
+  if (lines.some((l) => !l)) return null;
+  const meet = (l1, l2) => {
+    const den = l1.dx * l2.dy - l1.dy * l2.dx;
+    if (Math.abs(den) < 0.3) return null;
+    const t = ((l2.px - l1.px) * l2.dy - (l2.py - l1.py) * l2.dx) / den;
+    return [l1.px + t * l1.dx, l1.py + t * l1.dy];
+  };
+  const [T, R, B, L] = lines;
+  const C = [meet(T, L), meet(T, R), meet(B, R), meet(B, L)];
+  if (C.some((p) => !p || p[0] < -N * 0.05 || p[1] < -N * 0.05 || p[0] > N * 1.05 || p[1] > N * 1.05)) return null;
+  // the new note should be about the size the preview saw
+  const area = Math.abs(C.reduce((t, p, i) => { const q = C[(i + 1) % 4]; return t + p[0] * q[1] - q[0] * p[1]; }, 0)) / 2;
+  const expect = (N / grow) * (N / grow);
+  if (area < expect * 0.7 || area > expect * 1.25) return null;
+  // back to camera pixels
+  const H = squareToQuad(E);
+  return C.map(([x, y]) => {
+    const u = x / N, v = y / N, w = H[6] * u + H[7] * v + 1;
+    return [(H[0] * u + H[1] * v + H[2]) / w, (H[3] * u + H[4] * v + H[5]) / w];
+  });
+}
+// robust line through points: try many pairs, keep the one most points agree with
+function fitLine(pts) {
+  if (pts.length < 8) return null;
+  let best = null, bestN = 0;
+  const tol = 2.5;
+  for (let it = 0; it < 80; it++) {
+    const p = pts[(Math.random() * pts.length) | 0], q = pts[(Math.random() * pts.length) | 0];
+    const dx = q[0] - p[0], dy = q[1] - p[1], L = Math.hypot(dx, dy);
+    if (L < pts.length * 0.5) continue; // points are 2px apart: want a long baseline
+    const nx = -dy / L, ny = dx / L;
+    let n = 0;
+    for (const r of pts) if (Math.abs((r[0] - p[0]) * nx + (r[1] - p[1]) * ny) < tol) n++;
+    if (n > bestN) { bestN = n; best = { p, nx, ny }; }
+  }
+  if (!best || bestN < Math.max(8, pts.length * 0.3)) return null;
+  // least squares through the agreeing points
+  const ins = pts.filter((r) => Math.abs((r[0] - best.p[0]) * best.nx + (r[1] - best.p[1]) * best.ny) < tol);
+  let mx = 0, my = 0;
+  for (const r of ins) { mx += r[0]; my += r[1]; }
+  mx /= ins.length; my /= ins.length;
+  let sxx = 0, syy = 0, sxy = 0;
+  for (const r of ins) { const x = r[0] - mx, y = r[1] - my; sxx += x * x; syy += y * y; sxy += x * y; }
+  const ang = 0.5 * Math.atan2(2 * sxy, sxx - syy);
+  return { px: mx, py: my, dx: Math.cos(ang), dy: Math.sin(ang) };
 }
 // projective map from the unit square (0,0)(1,0)(1,1)(0,1) to the quad
 function squareToQuad(Q) {
@@ -360,6 +450,8 @@ export function clean(canvas) {
   const dark = new Uint8Array(n);
   for (let i = 0; i < n; i++) dark[i] = !other[i] && mn[i] < thr ? 1 : 0;
   clearEdgeSolids(dark, other, W, H);
+  // keep only sizeable "other" areas: tiny specks are halos round pen strokes, not fingers
+  dropSmall(other, W, H, n * 0.004);
   // grow the "other" areas a little to take their soft edges and shadows with them
   const grown = growMask(other, W, H, Math.max(2, Math.round(W / 120)));
   // paint the scan
@@ -405,6 +497,24 @@ function clearEdgeSolids(dark, other, W, H) {
       if (y < H - 1 && dark[p + W] && !lab[p + W]) { lab[p + W] = 1; stack[sp++] = p + W; }
     }
     if (touches && core > 8) for (const p of pix) other[p] = 1;
+  }
+}
+function dropSmall(m, W, H, minA) {
+  const lab = new Uint8Array(m.length), stack = new Int32Array(m.length);
+  for (let s0 = 0; s0 < m.length; s0++) {
+    if (!m[s0] || lab[s0]) continue;
+    let sp = 0;
+    const pix = [];
+    stack[sp++] = s0; lab[s0] = 1;
+    while (sp) {
+      const p = stack[--sp], x = p % W;
+      pix.push(p);
+      if (x > 0 && m[p - 1] && !lab[p - 1]) { lab[p - 1] = 1; stack[sp++] = p - 1; }
+      if (x < W - 1 && m[p + 1] && !lab[p + 1]) { lab[p + 1] = 1; stack[sp++] = p + 1; }
+      if (p >= W && m[p - W] && !lab[p - W]) { lab[p - W] = 1; stack[sp++] = p - W; }
+      if (p < m.length - W && m[p + W] && !lab[p + W]) { lab[p + W] = 1; stack[sp++] = p + W; }
+    }
+    if (pix.length < minA) for (const p of pix) m[p] = 0;
   }
 }
 function growMask(m, W, H, r) {

@@ -2,7 +2,7 @@
 // Scan notes with the camera, move them around, then let the logic in ideas.js sort
 // them into categories, triangulate the themes several people agree on, and combine
 // duplicates and whole categories into single ideas. Saved in this browser only.
-import * as Scan from './scan.js?v=4';
+import * as Scan from './scan.js?v=5';
 import * as Ideas from './ideas.js?v=2';
 
 const $ = (id) => document.getElementById(id);
