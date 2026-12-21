@@ -2,14 +2,16 @@
 
 A virtual whiteboard for physical post-it notes. Point your camera at a wall of
 post-its, and each note is cut out, read and pinned to the board. Then the board
-helps you make sense of them: it sorts notes into categories, spots ideas that
-several people raised independently, and combines notes that belong together.
+helps you make sense of them: it tags notes with concepts (one note can have
+several, like *Stuffed toys*, *Sensors* and *Whimsical*), shows where concepts
+meet and which combinations you haven't explored, and combines notes into
+stronger ideas.
 
 Everything runs in your browser. The camera feed, the note photos and the board
 stay on your device, and nothing is recorded. The board is saved in your
-browser's local storage. The one exception is the optional Claude handwriting
-reader (below): when you switch it on, each note's cleaned-up scan is sent from
-your browser to Anthropic's API to be read.
+browser's local storage. The one exception is the optional Claude features
+(below): when you add a key, note scans and note text are sent from your
+browser to Anthropic's API to be read and analysed.
 
 ## Using it
 
@@ -20,24 +22,22 @@ your browser to Anthropic's API to be read.
    finds gets an outline. Press **Capture**, or tick **Auto** and hold still for
    about a second. Notes you have already captured are skipped, so you can sweep
    across a large wall in several shots.
-3. **Sort into categories**: groups the notes into named frames. Drag a frame by
-   its title, double-click the title to rename it.
-4. **Insights** has three tabs:
-   - **Categories**: the groups and what each is about.
-   - **Triangulate**: themes that turn up on several notes. A theme counts as
-     *strong* when it comes from different post-it colours or different scans,
-     because those usually mean different people. Problems and the suggestions
-     that answer them are paired up as tensions, and lone notes are listed so
-     they do not get lost.
-   - **Combine**: notes that say the same thing can be merged into one, and a
-     whole category can become a single idea card that keeps links to its sources.
-5. Double-click a note to fix its text or colour. **Undo** reverses the last
+3. **Concepts**: double-click a note to give it concepts, or use **Suggest
+   concepts** (a starter word list) or **Find concepts with Claude** in Insights.
+4. **Sort by concept** lays the board out in a box per concept. A note sits in
+   the box of its busiest concept, and all its concepts show on it.
+5. **Insights** has three tabs:
+   - **Concepts**: every concept and its notes.
+   - **Connections**: notes that tie three or more concepts together, pairs of
+     concepts that meet on the same notes, and pairs you haven't combined yet.
+   - **Combine**: merge notes that say the same thing, or turn notes where
+     concepts meet into an idea card that keeps links to its sources.
+6. Double-click a note to fix its text, colour, concepts or board. **Undo** reverses the last
    change, and the **…** menu exports the board as Markdown or JSON, imports a
    JSON board, loads a demo, or clears the board.
 
 ## Tips for good scans
 
-- Give each person their own post-it colour, so triangulation can tell voices apart.
 - Write big and dark with a marker. Thin pen is hard to read.
 - Leave a small gap between notes, and keep hands out of the shot.
 - Even light without glare works best.
@@ -52,14 +52,15 @@ box; after that you can arrange it however you like, or sort everything into
 themes across projects. Move a note to another board from its editor. Deleting
 a board keeps its notes on the main board.
 
-## Analysing a board with Claude (optional)
+## Finding concepts with Claude (optional)
 
-With a Claude key added, the Insights panel has **Analyse with Claude**. Claude
-reads every note on the board for meaning and returns themes, ideas several
-people raised on their own (each colour counts as a person, and rescans of one
-note count once), disagreements, questions nobody has answered, duplicates, and
-combined ideas you can turn into idea cards or lay out on the board. Without a
-key, the panel falls back to simple word matching.
+With a Claude key added, Insights has **Find concepts with Claude**. Claude reads
+every note on the board for meaning (so "a monkey stuffie that gets sad if you
+don't take your meds" becomes Stuffed toys, Health, Emotions and Whimsical),
+tags each note, reusing your own concept names, and suggests where concepts
+meet, combinations to try next, duplicates, and combined concepts you can turn
+into idea cards. The tags are yours to edit afterwards. Without a key, use the
+starter word list and tag notes by hand.
 
 ## Reading handwriting with Claude (optional)
 

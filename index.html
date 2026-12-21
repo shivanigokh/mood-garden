@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <title>Idea Wall</title>
   <meta name="description" content="Scan your paper post-its with the camera onto a virtual whiteboard, then sort, triangulate and combine the ideas." />
-  <link rel="stylesheet" href="board.css?v=8" />
+  <link rel="stylesheet" href="board.css?v=10" />
 </head>
 <body>
   <header class="bar">
@@ -17,7 +17,7 @@
     <div class="tools">
       <button id="btn-scan" class="primary"><span class="l">Scan post-its</span><span class="s">Scan</span></button>
       <button id="btn-add"><span class="l">Add note</span><span class="s">Add</span></button>
-      <button id="btn-sort"><span class="l">Sort into categories</span><span class="s">Sort</span></button>
+      <button id="btn-sort"><span class="l">Sort by concept</span><span class="s">Sort</span></button>
       <button id="btn-insights" aria-pressed="false">Insights</button>
       <span class="sep"></span>
       <button id="btn-undo" title="Undo (Ctrl+Z)" aria-label="Undo">↶</button>
@@ -50,8 +50,8 @@
   <aside id="insights" class="panel" hidden aria-label="Insights">
     <div class="panel-head">
       <div class="tabs" role="tablist">
-        <button role="tab" data-tab="cats" aria-selected="true">Categories</button>
-        <button role="tab" data-tab="tri">Triangulate</button>
+        <button role="tab" data-tab="cats" aria-selected="true">Concepts</button>
+        <button role="tab" data-tab="tri">Connections</button>
         <button role="tab" data-tab="comb">Combine</button>
       </div>
       <button class="x" id="insights-close" aria-label="Close">×</button>
@@ -82,6 +82,10 @@
       <img id="ed-img" alt="" hidden />
       <textarea id="ed-text" rows="4" placeholder="What does this note say?"></textarea>
       <div class="swatches" id="ed-colours"></div>
+      <div class="ed-tags-wrap">
+        <div class="ed-tags" id="ed-tags"></div>
+        <input id="ed-tag-new" type="text" placeholder="Add a concept, then Enter" />
+      </div>
       <label class="ed-board">Board <select id="ed-board"></select></label>
       <div class="row">
         <button id="ed-del" class="danger">Delete</button>
@@ -123,6 +127,6 @@
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
   <script src="vendor/tesseract/tesseract.min.js?v=7.0.0"></script>
-  <script type="module" src="js/board.js?v=13"></script>
+  <script type="module" src="js/board.js?v=15"></script>
 </body>
 </html>

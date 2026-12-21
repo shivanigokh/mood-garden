@@ -4,8 +4,9 @@
 // duplicates and whole categories into single ideas. Saved in this browser only.
 import * as Scan from './scan.js?v=8';
 import * as Ideas from './ideas.js?v=2';
-import * as Cloud from './cloud.js?v=3';
+import * as Cloud from './cloud.js?v=4';
 import * as Hand from './hand.js?v=2';
+import * as Concepts from './concepts.js?v=2';
 
 const $ = (id) => document.getElementById(id);
 const NOTE = 180, GAP = 24;
@@ -206,7 +207,7 @@ function render() {
 }
 function fillNote(el, n) {
   const tag = onMain() ? boardName(n.board) : '';
-  const key = [n.text, n.img ? 1 : 0, n.color, n.kind, n.lowConf, tag].join('|');
+  const key = [n.text, n.img ? 1 : 0, n.color, n.kind, n.lowConf, tag, (n.tags || []).join(',')].join('|');
   if (el._key !== key) {
     el._key = key;
     el.className = 'note' + (n.img ? ' has-photo' : '') + (n.kind === 'idea' ? ' idea' : '');
@@ -228,6 +229,13 @@ function fillNote(el, n) {
     t.className = 'text' + (n.text ? '' : ' empty-text');
     t.textContent = n.text || (n.img ? 'Double-click to type what it says' : 'Empty note');
     el.appendChild(t);
+    if (n.tags?.length && n.kind !== 'idea') {
+      const row = document.createElement('div');
+      row.className = 'tags';
+      for (const t of n.tags.slice(0, 3)) { const c = document.createElement('span'); c.textContent = t; row.appendChild(c); }
+      if (n.tags.length > 3) { const c = document.createElement('span'); c.textContent = '+' + (n.tags.length - 3); row.appendChild(c); }
+      el.appendChild(row);
+    }
     if (tag && DB.boards.length) {
       const g = document.createElement('div');
       g.className = 'proj';
@@ -576,7 +584,7 @@ function deleteBoard(id) {
 let editing = null;
 function openEditor(id, at = null) {
   const n = id ? S.notes.find((x) => x.id === id) : null;
-  editing = { id, at, color: n?.color || 'yellow' };
+  editing = { id, at, color: n?.color || 'yellow', tags: [...(n?.tags || [])] };
   $('ed-text').value = n?.text || '';
   $('ed-img').hidden = !n?.img;
   if (n?.img) $('ed-img').src = n.img;
@@ -586,6 +594,7 @@ function openEditor(id, at = null) {
   sel.value = n ? (DB.boards.some((b) => b.id === n.board) ? n.board : '') : (onMain() ? '' : DB.current);
   sel.parentElement.hidden = !DB.boards.length || n?.kind === 'idea';
   paintSwatches();
+  paintTags();
   $('editor').hidden = false;
   setTimeout(() => $('ed-text').focus(), 30);
 }
@@ -600,6 +609,41 @@ function paintSwatches() {
     return b;
   }));
 }
+// every concept used on any board, so tags stay consistent between projects
+function allConcepts() {
+  const seen = new Map();
+  for (const n of [...S.notes, ...DB.notes]) for (const t of n.tags || []) if (!seen.has(t.toLowerCase())) seen.set(t.toLowerCase(), t);
+  return [...seen.values()].sort((a, b) => a.localeCompare(b));
+}
+function paintTags() {
+  const box = $('ed-tags');
+  box.replaceChildren();
+  const names = [...new Set([...allConcepts(), ...editing.tags])];
+  const sug = Concepts.suggest($('ed-text').value).filter((t) => !names.some((x) => Concepts.same(x, t)));
+  for (const t of [...names, ...sug]) {
+    const b = document.createElement('button');
+    const on = editing.tags.some((x) => Concepts.same(x, t));
+    b.className = 'chip' + (on ? ' on' : '') + (sug.includes(t) ? ' sug' : '');
+    b.textContent = t;
+    b.title = sug.includes(t) ? 'Suggested from the text' : '';
+    b.addEventListener('click', () => {
+      editing.tags = on ? editing.tags.filter((x) => !Concepts.same(x, t)) : [...editing.tags, t];
+      paintTags();
+    });
+    box.appendChild(b);
+  }
+}
+$('ed-tag-new').addEventListener('keydown', (e) => {
+  if (e.key !== 'Enter' && e.key !== ',') return;
+  e.preventDefault(); e.stopPropagation();
+  const t = Concepts.norm(e.target.value);
+  if (t && !editing.tags.some((x) => Concepts.same(x, t))) {
+    const known = allConcepts().find((x) => Concepts.same(x, t));
+    editing.tags.push(known || t);
+  }
+  e.target.value = '';
+  paintTags();
+});
 function closeEditor() { $('editor').hidden = true; editing = null; }
 $('ed-cancel').addEventListener('click', closeEditor);
 $('editor').addEventListener('pointerdown', (e) => { if (e.target === $('editor')) closeEditor(); });
@@ -612,12 +656,12 @@ $('ed-save').addEventListener('click', () => {
     if (n) {
       // a scanned note whose reading was fixed by hand: learn from it
       if (n.img && text && text !== (n.readText ?? n.text)) Hand.learn(n.img, text, n.fp).then(showReaderLine);
-      n.text = text; n.color = editing.color; n.lowConf = false;
+      n.text = text; n.color = editing.color; n.lowConf = false; n.tags = editing.tags;
       moveToBoard(n, $('ed-board').value);
     }
   } else if (text) {
     const at = editing.at || freeSpots(1)[0];
-    const n = { id: uid(), x: at.x, y: at.y, text, color: editing.color, session: 'typed', tilt: tilt() };
+    const n = { id: uid(), x: at.x, y: at.y, text, color: editing.color, session: 'typed', tilt: tilt(), tags: editing.tags };
     S.notes.push(n);
     if (DB.boards.length) moveToBoard(n, $('ed-board').value, true);
   }
@@ -687,9 +731,13 @@ function sortIntoCategories(groups = null, quiet = false, silent = false) {
   if (quiet) return refreshInsights();
   setTimeout(fit, 60);
   refreshInsights();
-  toast(`Sorted into ${groups.filter((g) => !g.loose).length} categor${groups.filter((g) => !g.loose).length === 1 ? 'y' : 'ies'}. Drag notes between boxes to change them.`);
+  toast(`Laid out in ${groups.filter((g) => !g.loose).length} box${groups.filter((g) => !g.loose).length === 1 ? '' : 'es'}. Drag notes between boxes to change them.`);
 }
-$('btn-sort').addEventListener('click', () => sortIntoCategories());
+$('btn-sort').addEventListener('click', () => {
+  const plain = S.notes.filter((n) => n.kind !== 'idea');
+  if (plain.some((n) => n.tags?.length)) sortIntoCategories(Concepts.groups(plain));
+  else sortIntoCategories();
+});
 
 // the categories as they stand on the board (your edits win), else computed
 function currentGroups() {
@@ -740,7 +788,6 @@ function card({ title, pill, why, quote, ids, links, actions = [] }) {
   t.className = 't';
   if (pill) { const p = document.createElement('span'); p.className = 'pill ' + pill[0]; p.textContent = pill[1]; t.appendChild(p); }
   t.appendChild(document.createTextNode(title));
-  if (ids) t.appendChild(dots(ids));
   el.appendChild(t);
   if (why) { const w = document.createElement('div'); w.className = 'w'; w.textContent = why; el.appendChild(w); }
   if (quote) { const q = document.createElement('div'); q.className = 'q'; q.textContent = quote; el.appendChild(q); }
@@ -803,55 +850,78 @@ function refreshInsights() {
   // Claude's reading of the board, when there is one
   const A = analysisBar(body, readable);
   if (A) return claudeInsights(body, A, lead, h);
+  const tagged = plain.filter((n) => n.tags?.length);
+  const quotes = (ids) => ids.slice(0, 3).map(textOf).filter(Boolean).map((t) => '“' + t + '”').join('  ');
+  const pairs = (ids) => ids.slice(1).map((b) => [ids[0], b]);
+  const suggestBtn = () => {
+    const untagged = plain.filter((n) => !n.tags?.length && Concepts.suggest(n.text).length);
+    if (!untagged.length) return;
+    const b = document.createElement('button');
+    b.textContent = `Suggest concepts for ${untagged.length} untagged note${untagged.length > 1 ? 's' : ''}`;
+    b.style.marginBottom = '12px';
+    b.addEventListener('click', () => {
+      snapshot();
+      for (const n of untagged) n.tags = Concepts.suggest(n.text);
+      render(); save(); refreshInsights();
+      toast('Tagged from a starter word list. Double-click a note to change its concepts.');
+    });
+    body.appendChild(b);
+  };
   if (tab === 'cats') {
-    const gs = currentGroups();
-    lead(S.frames.length ? 'Your categories on the board. Click one to light up its notes.' : 'Notes that talk about the same thing. Click one to light up its notes, or put them in boxes on the board.');
-    if (!S.frames.length) {
-      const b = document.createElement('button');
-      b.className = 'primary';
-      b.textContent = 'Sort the board into these';
-      b.style.marginBottom = '12px';
-      b.addEventListener('click', () => sortIntoCategories(gs));
-      body.appendChild(b);
-    } else {
-      const b = document.createElement('button');
-      b.textContent = 'Re-sort from scratch';
-      b.style.marginBottom = '12px';
-      b.addEventListener('click', () => sortIntoCategories());
-      body.appendChild(b);
+    const cs = Concepts.inUse(plain);
+    if (!cs.length) {
+      lead('Concepts are short tags like Stuffed toys, Sensors or Whimsical. A note can have several. Add them in a note’s editor (double-click it), or let Claude tag every note for you.');
+      suggestBtn();
+      return;
     }
-    for (const g of gs) body.appendChild(card({ title: `${g.name} · ${g.notes.length}`, why: g.why, quote: g.notes.slice(0, 3).map(textOf).filter(Boolean).map((t) => '“' + t + '”').join('  '), ids: g.notes }));
+    lead(`${cs.length} concepts across ${tagged.length} of ${plain.length} notes. Click one to light up its notes.`);
+    const b = document.createElement('button');
+    b.className = 'primary'; b.textContent = 'Lay out the board by concept'; b.style.marginBottom = '12px';
+    b.addEventListener('click', () => sortIntoCategories(Concepts.groups(plain)));
+    body.appendChild(b);
+    suggestBtn();
+    for (const c of cs) body.appendChild(card({ title: `${c.name} · ${c.notes.length}`, quote: quotes(c.notes), ids: c.notes }));
+    const none = plain.filter((n) => !n.tags?.length).map((n) => n.id);
+    if (none.length) body.appendChild(card({ title: `No concept yet · ${none.length}`, why: 'Double-click a note to give it concepts.', ids: none }));
   } else if (tab === 'tri') {
-    const T = Ideas.triangulate(plain);
-    lead('Themes that more than one note backs up. A different post-it colour or a different scan counts as another source, so use one colour per person to make this sharper.');
-    if (!T.themes.length) lead('No word shows up on more than one note yet.');
-    const label = { strong: 'Strong', supported: 'Backed up', echo: 'One source' };
-    for (const th of T.themes) body.appendChild(card({ title: th.name, pill: [th.strength, label[th.strength]], why: th.why, quote: th.notes.slice(0, 3).map(textOf).map((t) => '“' + t + '”').join('  '), ids: th.notes }));
-    if (T.tensions.length) {
-      h('Problems and fixes');
-      for (const tn of T.tensions) body.appendChild(card({ title: tn.name, pill: ['tension', 'Discuss'], why: tn.why, ids: tn.notes, links: tn.against.flatMap((a) => tn.notes.filter((b) => !tn.against.includes(b)).map((b) => [a, b])) }));
+    const O = Concepts.overlaps(plain);
+    if (!tagged.length) { lead('Once notes have concepts, this shows where concepts meet and which combinations you haven’t explored yet.'); suggestBtn(); return; }
+    lead('Where your concepts meet on the same notes, and combinations you haven’t tried yet.');
+    if (O.hubs.length) {
+      h('Notes that tie three or more concepts together');
+      body.appendChild(card({ title: `${O.hubs.length} rich note${O.hubs.length > 1 ? 's' : ''}`, why: 'Notes touching many concepts are often your strongest directions.', quote: quotes(O.hubs), ids: O.hubs }));
     }
-    if (T.lone.length) {
-      h('On their own');
-      body.appendChild(card({ title: `${T.lone.length} note${T.lone.length > 1 ? 's' : ''} nobody else mentions`, why: 'Could be a blind spot the others missed, or a one-off. Worth a look before you drop them.', ids: T.lone, links: [] }));
+    h('Where concepts meet');
+    if (!O.meet.length) lead('No note has two concepts yet.');
+    const strong = O.meet.filter((m) => m.notes.length >= 2);
+    for (const m of (strong.length ? strong : O.meet.slice(0, 4))) body.appendChild(card({ title: m.concepts.join(' × '), pill: m.notes.length >= 3 ? ['strong', `${m.notes.length} notes`] : ['supported', `${m.notes.length} note${m.notes.length > 1 ? 's' : ''}`], quote: quotes(m.notes), ids: m.notes, links: pairs(m.notes) }));
+    if (O.empty.length) {
+      h('Not explored yet');
+      for (const e of O.empty) {
+        const ids = plain.filter((n) => (n.tags || []).some((t) => e.concepts.some((c) => Concepts.same(c, t)))).map((n) => n.id);
+        body.appendChild(card({ title: e.concepts.join(' × '), pill: ['tension', 'Gap'], why: `You have notes on each, but none that combine them. Could one idea be both ${e.concepts[0].toLowerCase()} and ${e.concepts[1].toLowerCase()}?`, ids }));
+      }
     }
   } else {
     const C = Ideas.combine(plain, currentGroups());
-    lead('Notes that say the same thing can be merged into one. A whole category can be combined into a single idea card that keeps its sources.');
+    lead('Merge notes that say the same thing, or turn notes where concepts meet into one idea card.');
     h('Say the same thing');
     if (!C.dupes.length) lead('No near-duplicates.');
     for (const d of C.dupes) body.appendChild(card({ title: `${d.notes.length} notes`, why: d.why, quote: d.notes.map(textOf).map((t) => '“' + t + '”').join('  →  '), ids: d.notes, actions: [['Merge into one', () => mergeNotes(d.notes, d.text), true]] }));
-    h('Combine a category into one idea');
-    if (!C.ideas.length) lead('Categories with three or more notes show up here.');
-    for (const c of C.ideas) {
-      const exists = S.notes.some((n) => n.kind === 'idea' && n.sources?.length === c.notes.length && c.notes.every((id) => n.sources.includes(id)));
-      body.appendChild(card({ title: c.name, why: c.why, quote: c.text, ids: c.notes, actions: exists ? [] : [['Make idea card', () => makeIdea(c), true]] }));
+    h('Combine across concepts');
+    const O = Concepts.overlaps(plain);
+    const combos = O.meet.filter((m) => m.notes.length >= 2).slice(0, 6);
+    if (!combos.length) lead('When two or more notes share a pair of concepts, they show up here to combine. Claude can also suggest combined ideas.');
+    for (const m of combos) {
+      const text = `${m.concepts.join(' + ')}: ` + m.notes.map(textOf).filter(Boolean).join('; ');
+      const exists = S.notes.some((n) => n.kind === 'idea' && n.sources?.length === m.notes.length && m.notes.every((id) => n.sources.includes(id)));
+      body.appendChild(card({ title: m.concepts.join(' + '), quote: quotes(m.notes), ids: m.notes, actions: exists ? [] : [['Make idea card', () => makeIdea({ text, notes: m.notes }), true]] }));
     }
   }
 }
 
 // ---- Claude analysis
-const sigOf = (ns) => ns.map((n) => n.id + ':' + n.text).sort().join('|');
+const sigOf = (ns) => ns.map((n) => n.id + ':' + n.text).sort().join('|'); // tags don't count: Claude sets them
 let analysing = false, analyseErr = '';
 function analysisBar(body, readable) {
   const bar = document.createElement('div');
@@ -859,18 +929,18 @@ function analysisBar(body, readable) {
   const saved = DB.analysis?.[DB.current];
   const stale = saved && saved.sig !== sigOf(readable);
   if (!Cloud.enabled()) {
-    bar.append('This is quick word matching. For a real reading of what your notes mean, ');
+    bar.append('Tag notes yourself, or ');
     const b = document.createElement('button');
-    b.className = 'link'; b.textContent = 'add a Claude key';
+    b.className = 'link'; b.textContent = 'add a Claude key to have every note tagged with concepts for you';
     b.addEventListener('click', openReader);
-    bar.append(b, '.');
+    bar.append(b);
     body.appendChild(bar);
     return null;
   }
   const b = document.createElement('button');
   b.className = 'primary';
   b.disabled = analysing;
-  b.textContent = analysing ? 'Claude is reading the board…' : saved ? (stale ? 'Notes changed: analyse again' : 'Analyse again') : 'Analyse with Claude';
+  b.textContent = analysing ? 'Claude is reading the board…' : saved ? (stale ? 'Notes changed: analyse again' : 'Analyse again') : 'Find concepts with Claude';
   b.addEventListener('click', () => runAnalysis(readable));
   bar.appendChild(b);
   if (analyseErr) { const e = document.createElement('div'); e.className = 'err'; e.textContent = analyseErr; bar.appendChild(e); }
@@ -882,9 +952,19 @@ async function runAnalysis(readable) {
   analysing = true; analyseErr = '';
   refreshInsights();
   try {
-    const res = await Cloud.analyse(readable.map((n) => ({ id: n.id, text: n.text, colour: n.color, board: boardName(onMain() ? n.board : DB.current) })));
+    const res = await Cloud.analyse(readable.map((n) => ({ id: n.id, text: n.text, board: boardName(onMain() ? n.board : DB.current), tags: n.tags || [] })), allConcepts());
+    // tag every note with Claude's concepts (keeping any you added that it didn't use)
+    snapshot();
+    const byNote = new Map();
+    for (const c of res.concepts) for (const id of c.notes) { if (!byNote.has(id)) byNote.set(id, []); byNote.get(id).push(c.name); }
+    for (const n of readable) {
+      const mine = (n.tags || []).filter((t) => !res.concepts.some((c) => Concepts.same(c.name, t)));
+      const theirs = byNote.get(n.id) || [];
+      n.tags = [...theirs, ...mine.filter((t) => !theirs.some((x) => Concepts.same(x, t)))];
+    }
     DB.analysis = DB.analysis || {};
     DB.analysis[DB.current] = { at: Date.now(), sig: sigOf(readable), res };
+    render();
     saveNow();
   } catch (e) {
     console.warn(e);
@@ -898,48 +978,51 @@ function claudeInsights(body, A, lead, h) {
   const keep = (ids) => (ids || []).filter((id) => live.has(id));
   const quotes = (ids) => keep(ids).slice(0, 3).map(textOf).filter(Boolean).map((t) => '“' + t + '”').join('  ');
   const pairs = (ids) => ids.slice(1).map((b) => [ids[0], b]);
+  const plain = S.notes.filter((n) => n.kind !== 'idea');
+  if (A.concepts === undefined) { lead('This analysis is from an older version. Run it again to get concepts.'); return; }
   if (tab === 'cats') {
     if (A.overview) lead(A.overview);
-    const themes = A.themes.map((t) => ({ ...t, notes: keep(t.notes) })).filter((t) => t.notes.length);
     const b = document.createElement('button');
-    b.className = 'primary'; b.textContent = 'Put these themes on the board'; b.style.marginBottom = '12px';
-    b.addEventListener('click', () => {
-      const used = new Set(themes.flatMap((t) => t.notes));
-      const rest = S.notes.filter((n) => n.kind !== 'idea' && !used.has(n.id)).map((n) => n.id);
-      const gs = themes.map((t) => ({ name: t.name, notes: t.notes, loose: /^other$/i.test(t.name) }));
-      if (rest.length) gs.push({ name: 'Not analysed yet', notes: rest, loose: true });
-      sortIntoCategories(gs);
-    });
+    b.className = 'primary'; b.textContent = 'Lay out the board by concept'; b.style.marginBottom = '12px';
+    b.addEventListener('click', () => sortIntoCategories(Concepts.groups(plain)));
     body.appendChild(b);
-    for (const t of themes) body.appendChild(card({ title: `${t.name} · ${t.notes.length}`, why: t.summary, quote: quotes(t.notes), ids: t.notes }));
-  } else if (tab === 'tri') {
-    lead('What several people raised on their own, where they disagree, and what nobody has covered yet. Each colour counts as a person.');
-    h('Raised by more than one person');
-    const sig = A.signals.map((t) => ({ ...t, notes: keep(t.notes) })).filter((t) => t.notes.length >= 2);
-    if (!sig.length) lead('Nothing yet: no idea shows up from two different colours.');
-    for (const t of sig) body.appendChild(card({ title: t.insight, pill: t.strength === 'strong' ? ['strong', 'Strong'] : ['supported', 'Some support'], why: t.why, quote: quotes(t.notes), ids: t.notes }));
-    const ten = A.tensions.map((t) => ({ ...t, notes: keep(t.notes) })).filter((t) => t.notes.length >= 2);
-    if (ten.length) {
-      h('Pulling in different directions');
-      for (const t of ten) body.appendChild(card({ title: t.title, pill: ['tension', 'Discuss'], why: t.why, quote: quotes(t.notes), ids: t.notes, links: pairs(t.notes) }));
+    // counts come from the tags as they are now, so your edits show
+    const now = new Map(Concepts.inUse(plain).map((c) => [c.name.toLowerCase(), c]));
+    for (const c of A.concepts) {
+      const ids = now.get(c.name.toLowerCase())?.notes || [];
+      body.appendChild(card({ title: `${c.name} · ${ids.length}`, why: c.description, quote: quotes(ids), ids }));
     }
-    if (A.gaps.length) {
-      h('Questions nobody has answered');
-      for (const g of A.gaps) body.appendChild(card({ title: g.question, why: g.why, ids: [] }));
+    for (const [k, c] of now) if (!A.concepts.some((x) => x.name.toLowerCase() === k)) body.appendChild(card({ title: `${c.name} · ${c.notes.length}`, why: 'Your own concept.', quote: quotes(c.notes), ids: c.notes }));
+  } else if (tab === 'tri') {
+    lead('Where your concepts meet, and combinations worth exploring next.');
+    h('Where concepts meet');
+    for (const c of A.connections) {
+      const ids = keep(c.notes);
+      if (!ids.length) continue;
+      body.appendChild(card({ title: (c.concepts || []).join(' × '), pill: ids.length >= 3 ? ['strong', `${ids.length} notes`] : ['supported', `${ids.length} note${ids.length > 1 ? 's' : ''}`], why: c.insight, quote: quotes(ids), ids, links: pairs(ids) }));
+    }
+    if (A.unexplored.length) {
+      h('Not explored yet');
+      for (const u of A.unexplored) {
+        const ids = plain.filter((n) => (n.tags || []).some((t) => u.concepts.some((c) => Concepts.same(c, t)))).map((n) => n.id);
+        body.appendChild(card({ title: u.concepts.join(' × '), pill: ['tension', 'Try this'], why: u.prompt, ids }));
+      }
     }
   } else {
-    lead('Notes that say the same thing, and ideas that combine several notes into something stronger.');
+    lead('Merge notes that say the same thing, and turn Claude’s combined concepts into idea cards.');
     const dup = A.duplicates.map((t) => ({ ...t, notes: keep(t.notes) })).filter((t) => t.notes.length >= 2);
-    h('Say the same thing');
-    if (!dup.length) lead('No duplicates.');
-    for (const d of dup) body.appendChild(card({ title: `${d.notes.length} notes`, why: 'These say the same thing. Merging keeps one note with the clearest wording.', quote: d.notes.map(textOf).map((t) => '“' + t + '”').join('  →  '), ids: d.notes, actions: [['Merge into one', () => mergeNotes(d.notes, d.text || textOf(d.notes[0])), true]] }));
-    h('Combined ideas');
+    if (dup.length) {
+      h('Say the same thing');
+      for (const d of dup) body.appendChild(card({ title: `${d.notes.length} notes`, why: 'These say the same thing. Merging keeps one note with the clearest wording.', quote: d.notes.map(textOf).map((t) => '“' + t + '”').join('  →  '), ids: d.notes, actions: [['Merge into one', () => mergeNotes(d.notes, d.text || textOf(d.notes[0])), true]] }));
+    }
+    h('Combined concepts');
     for (const c of A.ideas) {
       const ids = keep(c.notes);
       if (!ids.length) continue;
       const text = `${c.title}: ${c.idea}`;
       const exists = S.notes.some((n) => n.kind === 'idea' && n.text === text);
-      body.appendChild(card({ title: c.title, why: c.idea, quote: quotes(ids), ids, actions: exists ? [] : [['Make idea card', () => makeIdea({ text, notes: ids }), true]] }));
+      const tags = (c.concepts || []).join(' + ');
+      body.appendChild(card({ title: c.title, pill: tags ? ['supported', tags] : null, why: c.idea, quote: quotes(ids), ids, actions: exists ? [] : [['Make idea card', () => makeIdea({ text, notes: ids, tags: c.concepts || [] }), true]] }));
     }
   }
 }
@@ -963,7 +1046,7 @@ function makeIdea(c) {
   const ns = c.notes.map((id) => S.notes.find((n) => n.id === id)).filter(Boolean);
   const b = bounds(ns);
   const id = uid();
-  S.notes.push({ id, kind: 'idea', text: c.text, color: 'white', sources: c.notes.slice(), x: b ? b.x1 + GAP * 2 : 0, y: b ? b.y0 : 0, tilt: 0 });
+  S.notes.push({ id, kind: 'idea', text: c.text, color: 'white', sources: c.notes.slice(), tags: c.tags || [], x: b ? b.x1 + GAP * 2 : 0, y: b ? b.y0 : 0, tilt: 0 });
   // with category boxes on the board, lay them out again so the card sits at the front of its box
   if (S.frames.length) sortIntoCategories(currentGroups(), true);
   else { render(); save(); refreshInsights(); }
@@ -1237,22 +1320,28 @@ $('file-json').addEventListener('change', async (e) => {
   e.target.value = '';
 });
 $('btn-export-md').addEventListener('click', () => {
-  const plain = S.notes.filter((n) => n.kind !== 'idea');
-  const gs = currentGroups(), T = Ideas.triangulate(plain), ideas = S.notes.filter((n) => n.kind === 'idea');
-  const L = [`# Idea Wall summary`, '', `${plain.length} notes · ${new Date().toLocaleDateString()}`, ''];
-  if (ideas.length) { L.push('## Combined ideas', ''); for (const n of ideas) L.push(`- ${n.text}`); L.push(''); }
-  L.push('## Categories', '');
-  for (const g of gs) { L.push(`### ${g.name} (${g.notes.length})`, ''); for (const id of g.notes) L.push(`- ${textOf(id) || '(no text)'}`); L.push(''); }
-  if (T.themes.length) { L.push('## Themes several notes back up', ''); for (const t of T.themes) L.push(`- **${t.name}** (${t.strength}): ${t.why}`); L.push(''); }
-  if (T.tensions.length) { L.push('## Problems and fixes to discuss', ''); for (const t of T.tensions) L.push(`- **${t.name}**: ${t.why}`); L.push(''); }
+  const plain = S.notes.filter((n) => n.kind !== 'idea'), ideas = S.notes.filter((n) => n.kind === 'idea');
+  const cs = Concepts.inUse(plain), O = Concepts.overlaps(plain), A = DB.analysis?.[DB.current]?.res;
+  const L = [`# ${boardName(DB.current)}`, '', `${plain.length} notes · ${new Date().toLocaleDateString()}`, ''];
+  if (A?.overview) L.push(A.overview, '');
+  if (ideas.length) { L.push('## Idea cards', ''); for (const n of ideas) L.push(`- ${n.text}`); L.push(''); }
+  if (cs.length) {
+    L.push('## Concepts', '');
+    for (const c of cs) { L.push(`### ${c.name} (${c.notes.length})`, ''); for (const id of c.notes) L.push(`- ${textOf(id) || '(no text)'}`); L.push(''); }
+  }
+  if (O.meet.length) { L.push('## Where concepts meet', ''); for (const m of O.meet) L.push(`- **${m.concepts.join(' × ')}**: ${m.notes.map(textOf).filter(Boolean).join('; ')}`); L.push(''); }
+  const gaps = A?.unexplored?.length ? A.unexplored.map((u) => `- **${u.concepts.join(' × ')}**: ${u.prompt}`) : O.empty.map((e) => `- **${e.concepts.join(' × ')}**`);
+  if (gaps.length) L.push('## Not explored yet', '', ...gaps, '');
+  if (A?.ideas?.length) { L.push('## Combined concepts from Claude', ''); for (const i of A.ideas) L.push(`- **${i.title}**: ${i.idea}`); L.push(''); }
+  const none = plain.filter((n) => !n.tags?.length);
+  if (none.length) { L.push('## No concept yet', ''); for (const n of none) L.push(`- ${n.text || '(no text)'}`); L.push(''); }
   download('idea-wall-summary.md', L.join('\n'), 'text/markdown');
 });
 const DEMO = [
-  ['Onboarding takes too long', 'yellow', 'a'], ['Skip the signup form, let people try first', 'pink', 'a'], ['Onboarding checklist', 'green', 'b'],
-  ['Video walkthrough for new users', 'blue', 'b'], ['New users get lost on day one', 'yellow', 'b'],
-  ['Pricing page is confusing', 'pink', 'a'], ['Student discount', 'yellow', 'a'], ['Show pricing before signup', 'green', 'b'], ['Annual plan cheaper pricing', 'blue', 'b'],
-  ['App crashes on login', 'yellow', 'a'], ['Login with Google', 'pink', 'b'], ['Remember me on login', 'green', 'b'],
-  ['Dark mode', 'blue', 'a'], ['Weekly email digest', 'pink', 'b'], ['Onboarding takes way too long', 'green', 'b'],
+  ["Monkey stuffie that gets sad if you don't take your meds", 'pink', 'a'], ['Plush that glows when you hug it', 'yellow', 'a'], ['Pressure sensor inside a pillow', 'blue', 'a'],
+  ['ESP32 and a vibration motor inside a toy', 'green', 'a'], ['App to track mood with a cute character', 'pink', 'b'], ['Squeeze ball that logs stress', 'yellow', 'b'],
+  ['Whimsical night light that yawns', 'blue', 'b'], ['Pill box that sings when it is time', 'green', 'b'], ['Toy that purrs when you are calm', 'pink', 'b'],
+  ['Screen-free alarm clock you squeeze', 'yellow', 'a'], ['Tamagotchi-style plant care', 'green', 'a'], ['Light sensor that wakes a sleepy character', 'blue', 'b'],
 ];
 function demo() {
   snapshot();
@@ -1260,7 +1349,7 @@ function demo() {
   DEMO.forEach(([text, color, session], i) => S.notes.push({ id: uid(), text, color, session: 'demo-' + session, x: spots[i].x, y: spots[i].y, tilt: tilt() }));
   $('more-menu').hidden = true;
   render(); save(); fit(); refreshInsights();
-  toast('Example notes added. Try Sort into categories, then Insights.');
+  toast('Example notes added. Open Insights to give them concepts.');
 }
 $('btn-demo').addEventListener('click', demo);
 $('btn-demo2').addEventListener('click', demo);

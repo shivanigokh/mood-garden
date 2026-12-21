@@ -165,3 +165,13 @@ button.big { padding: 12px 18px; font-size: 17px; }
 .ai-bar .when { margin-top: 6px; font-size: 12px; color: #666; }
 .ai-bar .err { margin-top: 6px; font-size: 13px; color: #b3261e; }
 .ai-bar .link { font: inherit; background: none; border: 0; padding: 0; color: #2f6fed; cursor: pointer; text-decoration: underline; }
+.note .tags { position: absolute; left: 8px; right: 8px; bottom: 6px; display: flex; flex-wrap: wrap; gap: 3px; pointer-events: none; }
+.note .tags span { font: 600 10px/1 var(--ui); background: rgba(255,255,255,0.75); color: #333; padding: 3px 6px; border-radius: 999px; white-space: nowrap; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+.ed-tags-wrap { display: flex; flex-direction: column; gap: 6px; }
+.ed-tags { display: flex; flex-wrap: wrap; gap: 6px; }
+.chip { font: 13px var(--ui); padding: 5px 10px; border-radius: 999px; border: 1px solid var(--line); background: #fff; cursor: pointer; }
+.chip.on { background: #2b2b2b; color: #fff; border-color: #2b2b2b; }
+.chip.sug { border-style: dashed; color: #666; }
+.chip.sug.on { color: #fff; }
+#ed-tag-new { font: 14px var(--ui); padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; }
+.note.has-photo .tags { top: 16px; bottom: auto; left: 16px; right: 16px; }
