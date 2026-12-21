@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <title>Idea Wall</title>
   <meta name="description" content="Scan your paper post-its with the camera onto a virtual whiteboard, then sort, triangulate and combine the ideas." />
-  <link rel="stylesheet" href="board.css?v=5" />
+  <link rel="stylesheet" href="board.css?v=6" />
 </head>
 <body>
   <header class="bar">
@@ -64,7 +64,7 @@
     <div class="scan-side">
       <h2>Scan post-its</h2>
       <p class="small">Hold notes up flat, or point at a wall of them. Leave a little gap between notes. Write big and dark for the best reading.</p>
-      <button id="btn-capture" class="primary big" disabled>Capture</button>
+      <button id="btn-capture" class="primary big" disabled>Capture <kbd>Space</kbd></button>
       <label class="check"><input id="auto" type="checkbox" /> Auto-capture when notes hold still</label>
       <label class="check"><input id="mirror" type="checkbox" /> Mirror the view</label>
       <p class="reader-line" id="reader-line"></p>
@@ -106,6 +106,6 @@
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
   <script src="vendor/tesseract/tesseract.min.js?v=7.0.0"></script>
-  <script type="module" src="js/board.js?v=9"></script>
+  <script type="module" src="js/board.js?v=10"></script>
 </body>
 </html>

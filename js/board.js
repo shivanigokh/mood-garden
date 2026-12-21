@@ -349,7 +349,16 @@ board.addEventListener('dblclick', (e) => {
   openEditor(null, { x: p.x - NOTE / 2, y: p.y - NOTE / 2 });
 });
 
+// while scanning: Space takes the picture, Escape closes the camera
 window.addEventListener('keydown', (e) => {
+  if ($('scanner').hidden || !$('reader').hidden || e.target.closest('textarea, input[type="text"], input[type="password"], [contenteditable="true"]')) return;
+  if (e.code === 'Space' || e.key === ' ') {
+    e.preventDefault(); e.stopPropagation();
+    if (!e.repeat && scanning) capture();
+  } else if (e.key === 'Escape') { e.preventDefault(); closeScanner(); }
+}, true);
+window.addEventListener('keydown', (e) => {
+  if (!$('scanner').hidden) return;
   if (e.target.closest('textarea, input, [contenteditable="true"]')) return;
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); undo(); }
   else if ((e.key === 'Delete' || e.key === 'Backspace') && selected.size) {
