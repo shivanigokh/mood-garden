@@ -7,7 +7,7 @@ import * as Ideas from './ideas.js?v=2';
 import * as Cloud from './cloud.js?v=4';
 import * as Hand from './hand.js?v=2';
 import * as Concepts from './concepts.js?v=3';
-import * as LocalAI from './local-ai.js?v=4';
+import * as LocalAI from './local-ai.js?v=5';
 
 const $ = (id) => document.getElementById(id);
 const NOTE = 180, GAP = 24;
@@ -74,6 +74,42 @@ let saveT = 0;
 function save() {
   clearTimeout(saveT);
   saveT = setTimeout(saveNow, 250);
+  autoTag();
+}
+
+// Every note with text gets concepts on its own, from what it says, a moment after
+// it's typed, scanned or fixed. Notes you've tagged by hand (or cleared on purpose)
+// are left alone. Runs on this device with the free model; falls back to the word list.
+let autoT = 0, autoRunning = null;
+function autoTag(now = false) {
+  clearTimeout(autoT);
+  if (now) return runAutoTag();
+  autoT = setTimeout(runAutoTag, 600);
+}
+const needsTags = (n) => n.kind !== 'idea' && n.text?.trim() && !n.tags?.length && !n.noAuto && n.tagged !== n.text;
+async function runAutoTag() {
+  if (autoRunning) { await autoRunning; return runAutoTag(); }
+  const todo = [...new Map([...S.notes, ...DB.notes].filter(needsTags).map((n) => [n.id, n])).values()];
+  if (!todo.length) return;
+  autoRunning = (async () => {
+    let res = null;
+    try { res = await LocalAI.tag(todo.map((n) => n.text), allConcepts()); } catch (e) { console.warn('concept model', e); }
+    const own = allConcepts();
+    todo.forEach((n, i) => {
+      if (n.tags?.length || n.noAuto) return; // tagged by hand meanwhile
+      const tags = [...(res?.[i]?.tags || [])];
+      for (const w of Concepts.suggest(n.text)) if (!tags.some((x) => Concepts.same(x, w))) tags.push(w);
+      // the same note may sit in both lists (board on screen and the store)
+      for (const m of [...S.notes, ...DB.notes]) if (m.id === n.id) {
+        m.tags = tags.map((t) => own.find((x) => Concepts.same(x, t)) || t);
+        m.auto = true; m.tagged = n.text;
+      }
+    });
+    render();
+    clearTimeout(saveT); saveT = setTimeout(saveNow, 250);
+    refreshInsights();
+  })();
+  try { await autoRunning; } finally { autoRunning = null; }
 }
 function saveNow() {
   clearTimeout(saveT);
@@ -667,8 +703,15 @@ $('ed-save').addEventListener('click', () => {
       // a scanned note whose reading was fixed by hand: learn from it
       if (n.img && text && text !== (n.readText ?? n.text)) Hand.learn(n.img, text, n.fp).then(showReaderLine);
       // concepts chosen by hand teach the free tagger what each concept means to you
-      const was = (n.tags || []).map((t) => t.toLowerCase()).sort().join('|');
-      if (editing.tags.length && (n.auto || was !== editing.tags.map((t) => t.toLowerCase()).sort().join('|'))) { LocalAI.teach(text, editing.tags); n.auto = false; }
+      const key = (ts) => (ts || []).map((t) => t.toLowerCase()).sort().join('|');
+      const changed = key(n.tags) !== key(editing.tags);
+      if (changed) {
+        if (editing.tags.length) LocalAI.teach(text, editing.tags);
+        n.auto = false;
+        n.noAuto = !editing.tags.length; // cleared on purpose: don't tag it again
+      } else if (n.auto && text !== n.text) {
+        editing.tags = []; n.tagged = null; // text fixed, concepts untouched: find them again
+      }
       n.text = text; n.color = editing.color; n.lowConf = false; n.tags = editing.tags;
       moveToBoard(n, $('ed-board').value);
     }
@@ -747,7 +790,8 @@ function sortIntoCategories(groups = null, quiet = false, silent = false) {
   refreshInsights();
   toast(`Laid out in ${groups.filter((g) => !g.loose).length} box${groups.filter((g) => !g.loose).length === 1 ? '' : 'es'}. Drag notes between boxes to change them.`);
 }
-$('btn-sort').addEventListener('click', () => {
+$('btn-sort').addEventListener('click', async () => {
+  if (S.notes.some(needsTags)) { toast('Finding concepts…'); await autoTag(true); }
   const plain = S.notes.filter((n) => n.kind !== 'idea');
   if (plain.some((n) => n.tags?.length)) sortIntoCategories(Concepts.groups(plain));
   else sortIntoCategories();
@@ -1423,6 +1467,7 @@ function toast(msg) {
 
 // ---------------------------------------------------------------------------------------
 load();
+autoTag();
 placeNewcomers();
 applyView();
 render();

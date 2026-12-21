@@ -19,7 +19,7 @@ export const STARTER = {
   'Sensors': ['detects what you do', 'senses touch, tears, steps or attention', 'tracks your behaviour and notices', 'measures how much you take', 'a smart object that knows when'],
   'Actuators': ['moves, tightens, locks or vibrates', 'changes colour or tint by itself', 'a motor that squeezes or pulls', 'physically reacts and pushes back'],
   'Microcontroller': ['arduino, esp32 or raspberry pi', 'electronics and a circuit', 'a programmed device running code', 'smart connected gadget'],
-  'Wearable': ['something you wear on your body', 'glasses, shoes, clothes, bracelet', 'worn on the wrist, face or feet'],
+  'Wearable': ['something you wear on your body', 'glasses, shoes, clothes, bracelet, earphones, braces', 'worn on the wrist, face or feet'],
   'Health': ['healthy habits and wellbeing', 'sugar, diet, exercise and steps', 'fitness, sleep and mental health'],
   'Behaviour change': ['forces you to finish a habit', 'nudges you to stop a bad habit', 'punishment or reward for behaviour', 'accountability and discipline'],
   'Pets & animals': ['dog, cat, monkey or animal', 'walking your pet on a leash', 'an animal character'],
@@ -27,14 +27,14 @@ export const STARTER = {
   'Beauty': ['makeup, eyeliner, mascara', 'appearance and looking messy'],
   'Stuffed toys': ['plush toy, teddy bear, soft toy', 'cuddly stuffed animal'],
   'UI/UX': ['app screen, interface, buttons', 'user experience and usability', 'onboarding flow and taps'],
-  'Whimsical': ['playful, silly and absurd', 'a funny everyday object with a personality', 'surprising and delightful'],
+  'Whimsical': ['playful, silly and absurd', 'a funny everyday object with a personality', 'an object with opinions, biased or picky', 'surprising and delightful'],
   'Sound': ['music, singing, audio, sounds', 'speaker, voice, lullaby'],
   'Tangible': ['a physical object you hold and touch', 'everyday household object'],
   'Kids': ['children, babies and toddlers', 'school and learning for kids'],
 };
 
 // "an object that reacts to you": a condition or a behaviour on a thing
-const REACTS = /\b(if|when|whenever|unless|until|starts?|stops?|gets?|turns?|becomes?|tighten\w*|loosen\w*|lock\w*|tint\w*|glow\w*|light\w* up|vibrat\w*|buzz\w*|beep\w*|shout\w*|yell\w*|scold\w*|judg\w*|mean to|rude|refuses?|won'?t let|can'?t (remove|open|stop|take)|hugs? back|reacts?|responds?|notices?|knows?|remembers?|follows?|runs? away|hides?|moves?)\b/i;
+const REACTS = /\b(if|when|whenever|unless|until|starts?|stops?|gets?|turns?|becomes?|tighten\w*|loosen\w*|lock\w*|tint\w*|glow\w*|light\w* up|vibrat\w*|buzz\w*|beep\w*|shout\w*|yell\w*|scold\w*|judg\w*|mean to|rude|refuses?|won'?t let|can'?t (remove|open|stop|take)|hugs? back|reacts?|responds?|notices?|knows?|remembers?|follows?|runs? away|hides?|moves?|accepts?|rejects?|approves?|interviews?|biased|picky|glows?)\b/i;
 const MOVES = /\b(tighten\w*|loosen\w*|lock\w*|tint\w*|glow\w*|light\w* up|vibrat\w*|buzz\w*|squeez\w*|pull\w*|push\w*|hugs?|moves?|runs? away|hides?|shake\w*|spin\w*|open\w*|close\w*|can'?t remove)\b/i;
 
 let extractor = null, loading = null;
