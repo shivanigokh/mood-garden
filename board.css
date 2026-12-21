@@ -147,3 +147,4 @@ button.big { padding: 12px 18px; font-size: 17px; }
 #reader-key { font: 15px var(--ui); padding: 10px; border: 1px solid var(--line); border-radius: 8px; }
 .reader-line { margin: 4px 0 0; font-size: 13px; color: var(--muted, #555); }
 .reader-line button { font: inherit; background: none; border: 0; padding: 0; color: #2f6fed; cursor: pointer; text-decoration: underline; }
+.reader-note .link { font: inherit; background: none; border: 0; padding: 0; color: #2f6fed; cursor: pointer; text-decoration: underline; }

@@ -52,6 +52,14 @@ scan of each note is sent straight from your browser to Anthropic, and usage is
 billed to your API account. Remove the key in the same place to go back to the
 built-in reader.
 
+## Teaching it your handwriting
+
+Every time you fix the text of a scanned note, the board keeps that note's scan
+and the right words as an example (the last 12, in your browser only). Claude is
+shown your recent examples before it reads a new note, so it learns how you
+form your letters. The built-in reader uses the words you've written before to
+correct near misses. Forget the examples under **… → Handwriting reader**.
+
 ## Limits
 
 Reading handwriting is hard, and the text the board reads will sometimes be
@@ -69,6 +77,7 @@ answer. Rename, drag and merge freely.
 - `js/scan.js`: post-it detection, cropping and text reading.
 - `js/ideas.js`: categorising, triangulating and combining ideas.
 - `js/cloud.js`: the optional Claude handwriting reader.
+- `js/hand.js`: learning your handwriting from your corrections.
 - `vendor/tesseract/`: [Tesseract.js](https://github.com/naptha/tesseract.js)
   7.0.0 and its English model, bundled so text reading works offline. Apache 2.0
   licensed; see the licence files in that folder.

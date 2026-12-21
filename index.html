@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <title>Idea Wall</title>
   <meta name="description" content="Scan your paper post-its with the camera onto a virtual whiteboard, then sort, triangulate and combine the ideas." />
-  <link rel="stylesheet" href="board.css?v=4" />
+  <link rel="stylesheet" href="board.css?v=5" />
 </head>
 <body>
   <header class="bar">
@@ -93,6 +93,7 @@
       <p class="reader-note">The built-in reader runs on this device but struggles with handwriting. Add your Anthropic API key to have Claude read notes instead. Each note's cleaned-up scan is then sent from this browser to Anthropic to be read, and usage is billed to your API account. Your key is kept only in this browser.</p>
       <input id="reader-key" type="password" autocomplete="off" spellcheck="false" placeholder="sk-ant-…" />
       <p class="reader-note">Get a key at <a href="https://platform.claude.com/settings/keys" target="_blank" rel="noopener">platform.claude.com</a>. <span id="reader-status"></span></p>
+      <p class="reader-note"><strong>Your handwriting.</strong> <span id="hand-line"></span> <button id="hand-clear" class="link">Forget them</button></p>
       <div class="row">
         <button id="reader-off" class="danger">Use built-in reader</button>
         <span class="grow"></span>
@@ -105,6 +106,6 @@
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
   <script src="vendor/tesseract/tesseract.min.js?v=7.0.0"></script>
-  <script type="module" src="js/board.js?v=8"></script>
+  <script type="module" src="js/board.js?v=9"></script>
 </body>
 </html>

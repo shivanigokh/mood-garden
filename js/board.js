@@ -4,7 +4,8 @@
 // duplicates and whole categories into single ideas. Saved in this browser only.
 import * as Scan from './scan.js?v=8';
 import * as Ideas from './ideas.js?v=2';
-import * as Cloud from './cloud.js?v=1';
+import * as Cloud from './cloud.js?v=2';
+import * as Hand from './hand.js?v=1';
 
 const $ = (id) => document.getElementById(id);
 const NOTE = 180, GAP = 24;
@@ -393,7 +394,11 @@ $('ed-save').addEventListener('click', () => {
   snapshot();
   if (editing.id) {
     const n = S.notes.find((x) => x.id === editing.id);
-    if (n) { n.text = text; n.color = editing.color; n.lowConf = false; }
+    if (n) {
+      // a scanned note whose reading was fixed by hand: learn from it
+      if (n.img && text && text !== (n.readText ?? n.text)) Hand.learn(n.img, text).then(showReaderLine);
+      n.text = text; n.color = editing.color; n.lowConf = false;
+    }
   } else if (text) {
     const at = editing.at || freeSpots(1)[0];
     S.notes.push({ id: uid(), x: at.x, y: at.y, text, color: editing.color, session: 'typed', tilt: tilt() });
@@ -790,7 +795,7 @@ function capture() {
       try {
         const r = await readOne(c);
         const n = S.notes.find((x) => x.id === note.id);
-        if (n && !n.text) { n.text = r.text; n.lowConf = !!r.text && r.confidence < 55; }
+        if (n && !n.text) { n.text = r.text; n.readText = r.text; n.lowConf = !!r.text && r.confidence < 55; }
         cap.textContent = r.text || (r.blank ? 'blank' : 'couldn’t read');
       } catch (e) {
         cap.textContent = 'reader failed';
@@ -810,7 +815,7 @@ function capture() {
 let cloudWarned = false;
 async function readOne(c) {
   if (Cloud.enabled()) {
-    try { return await Cloud.readNote(c); } catch (e) {
+    try { return await Cloud.readNote(c, Hand.examples()); } catch (e) {
       console.warn(e);
       if (!cloudWarned) { cloudWarned = true; toast(e?.status === 401 ? 'Your API key was not accepted. Using the built-in reader.' : 'Claude couldn’t be reached. Using the built-in reader.'); }
     }
@@ -818,7 +823,7 @@ async function readOne(c) {
   const r = await Scan.read(c);
   // very unsure readings are usually a drawing or scribble: better blank than gibberish
   if (r.text && r.confidence < 48) return { text: '', confidence: r.confidence };
-  return r;
+  return { ...r, text: Hand.snap(r.text) };
 }
 
 // handwriting reader settings
@@ -826,6 +831,8 @@ function showReaderLine() {
   const el = $('reader-line');
   el.replaceChildren();
   el.append(Cloud.enabled() ? 'Reading with Claude. ' : 'Reading on this device. ');
+  const k = Hand.count();
+  el.append(k ? `Learned from ${k} of your fixes. ` : 'Fix a note’s text and it learns your handwriting. ');
   const b = document.createElement('button');
   b.textContent = Cloud.enabled() ? 'Change' : 'Read handwriting with Claude';
   b.addEventListener('click', openReader);
@@ -836,10 +843,14 @@ function openReader() {
   $('reader-key').value = Cloud.getKey();
   $('reader-status').textContent = Cloud.enabled() ? 'Claude is reading your notes.' : 'Currently using the built-in reader.';
   $('reader-off').hidden = !Cloud.enabled();
+  const k = Hand.count();
+  $('hand-line').textContent = k ? `It has learned from ${k} note${k > 1 ? 's' : ''} you corrected.` : 'Each time you fix a scanned note’s text, it keeps that note as an example of your handwriting.';
+  $('hand-clear').hidden = !k;
   $('reader').hidden = false;
   $('reader-key').focus();
 }
 $('btn-reader').addEventListener('click', openReader);
+$('hand-clear').addEventListener('click', () => { Hand.clear(); openReader(); showReaderLine(); toast('Forgot your handwriting examples'); });
 $('reader-cancel').addEventListener('click', () => { $('reader').hidden = true; });
 $('reader-off').addEventListener('click', () => { Cloud.setKey(''); $('reader').hidden = true; showReaderLine(); toast('Using the built-in reader'); });
 $('reader-save').addEventListener('click', async () => {
