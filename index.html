@@ -27,6 +27,7 @@
         <button id="btn-export-md">Download summary (.md)</button>
         <button id="btn-export-json">Download board (.json)</button>
         <label class="as-button">Open board (.json)<input id="file-json" type="file" accept="application/json,.json" hidden /></label>
+        <button id="btn-reread">Read text on notes with no text</button>
         <button id="btn-reader">Claude: reading and analysis…</button>
         <button id="btn-demo">Load example notes</button>
         <button id="btn-clear" class="danger">Clear the board</button>
@@ -89,6 +90,7 @@
       <label class="ed-board">Board <select id="ed-board"></select></label>
       <div class="row">
         <button id="ed-del" class="danger">Delete</button>
+        <button id="ed-reread" title="Read the text from this note's photo again">Read text from photo</button>
         <span class="grow"></span>
         <button id="ed-cancel">Cancel</button>
         <button id="ed-save" class="primary">Save</button>
@@ -127,6 +129,6 @@
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
   <script src="vendor/tesseract/tesseract.min.js?v=7.0.0"></script>
-  <script type="module" src="js/board.js?v=25"></script>
+  <script type="module" src="js/board.js?v=26"></script>
 </body>
 </html>

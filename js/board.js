@@ -627,6 +627,7 @@ function openEditor(id, at = null) {
   $('ed-img').hidden = !n?.img;
   if (n?.img) $('ed-img').src = n.img;
   $('ed-del').hidden = !n;
+  $('ed-reread').hidden = !n?.img; $('ed-reread').disabled = false; $('ed-reread').textContent = 'Read text from photo';
   const sel = $('ed-board');
   sel.replaceChildren(...[...DB.boards.map((b) => [b.id, b.name]), ['', 'Main board only']].map(([v, t]) => { const o = document.createElement('option'); o.value = v; o.textContent = t; return o; }));
   sel.value = n ? (DB.boards.some((b) => b.id === n.board) ? n.board : '') : (onMain() ? '' : DB.current);
@@ -1481,6 +1482,47 @@ rereadOld();
 
 // Notes scanned before the handwriting model came in (blank, or still the basic
 // reader's words that you never fixed) are read again in the background.
+// read a note's saved photo again (no camera needed)
+async function readImg(img, fp) {
+  const im = new Image(); im.src = img; await im.decode();
+  const c = document.createElement('canvas'); c.width = im.width; c.height = im.height;
+  c.getContext('2d').drawImage(im, 0, 0);
+  return readOne(c, fp);
+}
+$('ed-reread').addEventListener('click', async () => {
+  const n = editing?.id && S.notes.find((x) => x.id === editing.id);
+  if (!n?.img) return;
+  const b = $('ed-reread'), id = editing.id;
+  b.disabled = true; b.textContent = 'Reading…';
+  try {
+    const r = await readImg(n.img, n.fp);
+    if (editing?.id !== id) return;
+    if (r.text) { $('ed-text').value = r.text; n.readText = r.text; n.reader = r.reader; paintTags(); b.textContent = 'Read again'; }
+    else b.textContent = 'Couldn’t find any text';
+  } catch (e) { console.warn(e); b.textContent = 'Reading failed'; }
+  b.disabled = false;
+});
+let rereading = 0;
+$('btn-reread').addEventListener('click', () => {
+  $('more-menu').hidden = true;
+  const ids = S.notes.filter((n) => n.img && n.kind !== 'idea' && !n.text?.trim()).map((n) => n.id);
+  if (!ids.length) return toast('Every scanned note on this board has text.');
+  if (rereading) return toast('Already reading notes…');
+  rereading = ids.length;
+  let got = 0;
+  toast(`Reading ${ids.length} note${ids.length > 1 ? 's' : ''} from their photos. About 5 seconds each.`);
+  for (const id of ids) queue = queue.then(async () => {
+    const n = S.notes.find((x) => x.id === id);
+    try {
+      if (n && !n.text?.trim()) {
+        const r = await readImg(n.img, n.fp);
+        if (r.text && !n.text?.trim()) { n.text = r.text; n.readText = r.text; n.lowConf = r.confidence < 55; n.reader = r.reader; got++; render(); save(); }
+      }
+    } catch (e) { console.warn(e); }
+    if (--rereading === 0) { refreshInsights(); toast(got ? `Found text on ${got} of ${ids.length} note${ids.length > 1 ? 's' : ''}. Double-click any to fix it.` : 'Couldn’t find readable text on those notes. Double-click one to type it.'); }
+  });
+});
+
 async function rereadOld() {
   const old = (list) => list.filter((n) => n.img && n.kind !== 'idea' && n.reader !== 'hand' && !n.reread && (!n.text || n.text === n.readText));
   const ids = [...new Set([...old(S.notes), ...old(DB.notes)].map((n) => n.id))];
@@ -1491,10 +1533,7 @@ async function rereadOld() {
       const n = [...S.notes, ...DB.notes].find((x) => x.id === id);
       if (!n) return;
       try {
-        const im = new Image(); im.src = n.img; await im.decode();
-        const c = document.createElement('canvas'); c.width = im.width; c.height = im.height;
-        c.getContext('2d').drawImage(im, 0, 0);
-        const r = await readOne(c, n.fp);
+        const r = await readImg(n.img, n.fp);
         if (r.reader !== 'hand') return;
         for (const m of [...S.notes, ...DB.notes]) if (m.id === id && (!m.text || m.text === m.readText)) {
           m.text = r.text; m.readText = r.text; m.lowConf = !!r.text && r.confidence < 55; m.reader = 'hand'; m.reread = true;
