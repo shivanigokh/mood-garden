@@ -73,7 +73,7 @@ answer. Rename, drag and merge freely.
   7.0.0 and its English model, bundled so text reading works offline. Apache 2.0
   licensed; see the licence files in that folder.
 - `vendor/anthropic/`: the Anthropic TypeScript SDK 1.23.0, bundled for the
-  browser (MIT licensed; see its licence file).
+  browser (Apache 2.0 licensed; see its licence file).
 
 ## Licence
 
